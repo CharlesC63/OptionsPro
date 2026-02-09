@@ -1,0 +1,69 @@
+# ═══════════════════════════════════════════════════════════
+# OptionsPro — Git Ignore
+# ═══════════════════════════════════════════════════════════
+
+# Environment & Secrets
+.env
+.env.local
+.env.production
+credentials.json
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# Virtual Environment
+quant_env/
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data & Cache
+data/cache/*.parquet
+data/spotgamma/*.csv
+*.h5
+*.hdf5
+
+# Models (large binary files)
+models/*.pkl
+models/*.h5
+models/*.joblib
+
+# Logs
+logs/*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+docker/secrets/
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/.terraform.lock.hcl
+
+# Temporary
+*.tmp
+*.bak

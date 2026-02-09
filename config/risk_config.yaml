@@ -1,0 +1,67 @@
+# ═══════════════════════════════════════════════════════════════
+# Risk Management Configuration
+# ═══════════════════════════════════════════════════════════════
+
+kelly:
+  fraction: 0.50  # Half-Kelly for conservative sizing
+  min_edge: 0.05  # Minimum edge required to trade
+  max_position_pct: 0.10  # Never more than 10% in one trade
+  vix_scaling:
+    low: 1.0      # VIX < 15
+    medium: 0.75   # VIX 15-25
+    high: 0.50     # VIX 25-35
+    extreme: 0.25  # VIX > 35
+  vix_thresholds:
+    low: 15
+    medium: 25
+    high: 35
+
+position_limits:
+  bucket_a_pct: 0.05   # Max 5% per Bucket A trade
+  bucket_b_pct: 0.08   # Max 8% per Bucket B trade
+  portfolio_heat: 0.80  # Max 80% capital deployed
+  max_positions: 12
+  max_per_sector: 3
+  max_per_underlying: 2
+  max_correlated: 0.60  # Max correlation between positions
+
+greeks_limits:
+  # Portfolio-level Greeks boundaries
+  delta_min: -0.30
+  delta_max: 0.30
+  gamma_max: 1000
+  vega_max: 2000
+  theta_min: -500  # Max daily theta burn
+
+  # Per-position Greeks
+  position_delta_max: 0.10
+  position_gamma_max: 200
+  position_vega_max: 500
+
+drawdown:
+  # Circuit breaker thresholds (from peak equity)
+  warning: 0.15     # 15% — reduce position sizes by 50%
+  critical: 0.25    # 25% — close all Bucket A, halt new entries
+  ruin: 0.35        # 35% — liquidate everything, full stop
+
+  # Recovery requirements
+  warning_reduction: 0.50       # Reduce sizes by 50%
+  critical_close_bucket_a: true # Close all short-dated
+  ruin_liquidate_all: true      # Emergency liquidation
+
+  # Cooldown after circuit breaker
+  cooldown_days:
+    warning: 1
+    critical: 3
+    ruin: 10
+
+# Daily loss limits
+daily_limits:
+  max_daily_loss_pct: 0.05  # 5% max daily loss
+  max_daily_trades: 8
+
+# Correlation risk
+correlation:
+  lookback_days: 60
+  max_portfolio_correlation: 0.50
+  rebalance_on_breach: true

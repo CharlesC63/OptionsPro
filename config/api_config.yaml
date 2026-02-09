@@ -1,0 +1,108 @@
+# ═══════════════════════════════════════════════════════════════
+# API Configuration — All External Data Sources
+# ═══════════════════════════════════════════════════════════════
+
+# Databento Configuration (Primary Market Data)
+databento:
+  dataset_equities: "XNAS.ITCH"
+  dataset_options: "OPRA.PILLAR"
+  schema_trades: "trades"
+  schema_ohlcv: "ohlcv-1d"
+  schema_definition: "definition"
+  cache_format: "parquet"
+
+# ORATS Configuration (IV Surfaces & Rank)
+orats:
+  base_url: "https://api.orats.io/datav2"
+  endpoints:
+    cores: "/hist/cores"
+    strikes: "/strikes"
+    monies: "/monies/implied"
+    iv_rank: "/hist/cores"
+    hv_forecast: "/hist/cores"
+  iv_fields:
+    - "ivMean30d"
+    - "iv30dRnk1y"
+    - "iv30dPct1y"
+    - "iv30dRnk1m"
+    - "orFcst20d"
+    - "orIvFcst20d"
+    - "fcstR2"
+    - "slope"
+    - "slopeInf"
+  request_limit: 20000
+
+# Unusual Whales Configuration (Options Flow)
+unusual_whales:
+  base_url: "https://api.unusualwhales.com"
+  endpoints:
+    flow: "/api/stock/{ticker}/option-contracts"
+    flow_alerts: "/api/option-trades/flow-alerts"
+    dark_pool: "/api/stock/{ticker}/volume-by-price-level"
+    market_tide: "/api/market/market-tide"
+    iv_rank: "/api/stock/{ticker}/iv-rank"
+    sector_flow: "/api/etf/sectors"
+  flow_filters:
+    min_premium: 25000
+    min_size: 10
+    sweep_only: false
+  sentiment:
+    strong_bullish: 0.7
+    strong_bearish: -0.7
+    neutral_zone: [-0.3, 0.3]
+
+# SpotGamma Configuration
+spotgamma:
+  data_path: "data/spotgamma"
+  fields:
+    - "call_wall"
+    - "put_wall"
+    - "absolute_gamma"
+    - "zero_gamma"
+    - "gamma_exposure"
+    - "hiro"
+
+# Finnhub Configuration (Economic Calendar)
+finnhub:
+  base_url: "https://finnhub.io/api/v1"
+  endpoints:
+    economic_calendar: "/calendar/economic"
+    earnings_calendar: "/calendar/earnings"
+  high_impact_events:
+    - "FOMC"
+    - "CPI"
+    - "NFP"
+    - "PPI"
+    - "GDP"
+    - "Retail Sales"
+  event_actions:
+    FOMC:
+      pause_bucket_a: true
+      widen_iron_condor_strikes: 1.5
+      reduce_position_size: 0.50
+    CPI:
+      pause_bucket_a: true
+      reduce_position_size: 0.70
+    NFP:
+      reduce_position_size: 0.70
+    earnings:
+      block_single_stock_entry: true
+      min_days_before: 7
+
+# Alpaca Configuration
+alpaca:
+  paper_url: "https://paper-api.alpaca.markets"
+  live_url: "https://api.alpaca.markets"
+  data_url: "https://data.alpaca.markets"
+
+# FRED Configuration
+fred:
+  series:
+    vix: "VIXCLS"
+    yield_10y: "DGS10"
+    yield_3m: "DTB3"
+    yield_2y: "DGS2"
+    credit_spread_hy: "BAMLH0A0HYM2"
+    credit_spread_ig: "BAMLC0A0CM"
+    fed_funds: "FEDFUNDS"
+    unemployment: "UNRATE"

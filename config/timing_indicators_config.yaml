@@ -1,0 +1,89 @@
+# ═══════════════════════════════════════════════════════════════
+# Timing Indicators Configuration — TTM Squeeze Pro + ADX/Volume
+# ═══════════════════════════════════════════════════════════════
+
+ttm_squeeze:
+  length: 20
+  nBB: 2.0          # Bollinger Band multiplier
+  nK_high: 1.0      # Keltner Channel multiplier (high squeeze)
+  nK_mid: 1.5       # Keltner Channel multiplier (mid squeeze)
+  nK_low: 2.0       # Keltner Channel multiplier (low squeeze)
+  min_squeeze_bars: 10  # Min bars in squeeze before considering
+  momentum_threshold_bullish: 0.5
+  momentum_threshold_bearish: -0.5
+
+adx_volume:
+  dmi_length: 14
+  adx_threshold: 20      # ADX > 20 = trending
+  adx_strong_trend: 25   # ADX > 25 = strong trend
+  volume_length: 20       # SMA period for volume baseline
+  volume_threshold_pct: 50  # Volume > 50% above avg = institutional
+
+timing_orchestrator:
+  strategies:
+    iron_condor:
+      require_squeeze: true
+      squeeze_levels: ['mid', 'high']
+      max_adx: 25
+      require_positive_gamma: true
+      require_iv_rank_above: 50
+      max_flow_directional: 0.7
+      min_confidence: 0.75
+
+    bull_call_spread:
+      prefer_squeeze_fire: true
+      min_momentum: 0.3
+      min_adx: 15
+      require_flow_alignment: true
+      min_confidence: 0.70
+
+    bear_put_spread:
+      prefer_squeeze_fire: true
+      max_momentum: -0.3
+      min_adx: 15
+      require_flow_alignment: true
+      min_confidence: 0.70
+
+    leaps_momentum:
+      require_trend: true
+      trend_direction: 'long'
+      min_adx: 20
+      prefer_10x_confirmation: true
+      require_flow_bullish: true
+      min_confidence: 0.75
+
+    atm_straddle:
+      require_squeeze: true
+      squeeze_levels: ['mid', 'high']
+      max_adx: 20
+      require_iv_rank_below: 40
+      min_confidence: 0.70
+
+    gamma_scalping:
+      max_adx: 25
+      require_iv_rank_below: 50
+      min_confidence: 0.65
+
+    vix_call_spread:
+      min_vix: 20
+      prefer_squeeze_fire: true
+      min_confidence: 0.65
+
+    diagonals:
+      prefer_squeeze_fire: true
+      min_adx: 15
+      min_confidence: 0.70
+
+    value_call_spread:
+      min_adx: 15
+      require_flow_alignment: true
+      min_confidence: 0.65
+
+features:
+  enable_squeeze_filter: true
+  enable_adx_filter: true
+  enable_iv_rank_gate: true
+  enable_flow_confirmation: true
+  enable_event_calendar: true
+  log_all_timing_decisions: true
+  log_rejected_entries: true

@@ -1,0 +1,141 @@
+"""
+Notifications Module — SMS/Email Alert System
+
+Sends critical alerts via Twilio SMS and AWS SNS for:
+    - Circuit breaker triggers
+    - Large P&L events
+    - System health issues
+    - Daily summaries
+"""
+
+import os
+import logging
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+
+class NotificationManager:
+    """Manages alert notifications via SMS (Twilio) and AWS SNS."""
+
+    def __init__(self):
+        self._twilio_client = None
+        self._sns_client = None
+        self.twilio_from = os.getenv("TWILIO_FROM_NUMBER")
+        self.twilio_to = os.getenv("TWILIO_TO_NUMBER")
+        self.sns_topic_arn = os.getenv("SNS_TOPIC_ARN")
+        self._enabled = bool(
+            os.getenv("TWILIO_ACCOUNT_SID") or os.getenv("SNS_TOPIC_ARN")
+        )
+
+    def _get_twilio(self):
+        """Lazy-initialize Twilio client."""
+        if self._twilio_client is None:
+            sid = os.getenv("TWILIO_ACCOUNT_SID")
+            token = os.getenv("TWILIO_AUTH_TOKEN")
+            if sid and token:
+                from twilio.rest import Client
+                self._twilio_client = Client(sid, token)
+        return self._twilio_client
+
+    def _get_sns(self):
+        """Lazy-initialize AWS SNS client."""
+        if self._sns_client is None and self.sns_topic_arn:
+            import boto3
+            self._sns_client = boto3.client("sns")
+        return self._sns_client
+
+    def send_alert(
+        self,
+        message: str,
+        level: str = "INFO",
+        via_sms: bool = True,
+        via_sns: bool = True,
+    ) -> bool:
+        """
+        Send an alert notification.
+
+        Args:
+            message: Alert message text
+            level: INFO, WARNING, CRITICAL
+            via_sms: Send via Twilio SMS
+            via_sns: Send via AWS SNS
+
+        Returns:
+            True if at least one delivery succeeded
+        """
+        if not self._enabled:
+            logger.info(f"Alert (not sent): [{level}] {message}")
+            return False
+
+        prefix = f"[{level}] OptionsPro: "
+        full_message = prefix + message
+        success = False
+
+        if via_sms:
+            success = self._send_sms(full_message) or success
+
+        if via_sns:
+            success = self._send_sns(full_message, level) or success
+
+        return success
+
+    def _send_sms(self, message: str) -> bool:
+        """Send SMS via Twilio."""
+        client = self._get_twilio()
+        if not client or not self.twilio_from or not self.twilio_to:
+            return False
+
+        try:
+            client.messages.create(
+                body=message[:1600],  # SMS limit
+                from_=self.twilio_from,
+                to=self.twilio_to,
+            )
+            logger.info(f"SMS sent: {message[:80]}...")
+            return True
+        except Exception as e:
+            logger.error(f"SMS failed: {e}")
+            return False
+
+    def _send_sns(self, message: str, level: str) -> bool:
+        """Publish to AWS SNS topic."""
+        client = self._get_sns()
+        if not client or not self.sns_topic_arn:
+            return False
+
+        try:
+            client.publish(
+                TopicArn=self.sns_topic_arn,
+                Subject=f"OptionsPro Alert [{level}]",
+                Message=message,
+            )
+            logger.info(f"SNS published: {message[:80]}...")
+            return True
+        except Exception as e:
+            logger.error(f"SNS failed: {e}")
+            return False
+
+    # --- Convenience methods ---
+
+    def alert_circuit_breaker(self, level: str, reason: str) -> None:
+        """Alert on circuit breaker trigger."""
+        self.send_alert(
+            f"Circuit Breaker [{level.upper()}]: {reason}",
+            level="CRITICAL",
+        )
+
+    def alert_trade_filled(self, strategy: str, underlying: str, pnl: float) -> None:
+        """Alert on significant trade fill."""
+        self.send_alert(
+            f"Trade filled: {strategy} on {underlying}, P&L impact: ${pnl:+,.2f}",
+            level="INFO",
+        )
+
+    def alert_daily_summary(self, summary: str) -> None:
+        """Send daily performance summary."""
+        self.send_alert(summary, level="INFO", via_sms=True, via_sns=True)
+
+    def alert_system_error(self, error: str) -> None:
+        """Alert on system error."""
+        self.send_alert(f"System Error: {error}", level="CRITICAL")

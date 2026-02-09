@@ -1,0 +1,37 @@
+# ═══════════════════════════════════════════════════════════════
+# Regime Detection Configuration — 4-State HMM
+# ═══════════════════════════════════════════════════════════════
+
+hmm:
+  n_states: 4
+  covariance_type: "full"
+  n_iter: 100
+  random_state: 42
+
+features:
+  - vix
+  - spy_returns
+  - realized_vol_21d
+  - yield_spread_10y_3m
+  - credit_spread_hy_ig
+
+regime_names:
+  0: "Bull"
+  1: "Volatile"
+  2: "Bear"
+  3: "Recovery"
+
+# Minimum confidence to act on regime signal
+transition_threshold: 0.70
+
+# Lookback for feature construction
+lookback:
+  realized_vol_window: 21
+  returns_window: 1
+  feature_history_days: 252
+
+# Retraining schedule
+retraining:
+  frequency_days: 30
+  min_samples: 1260  # 5 years of daily data
+  validation_split: 0.2

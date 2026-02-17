@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class ValueCallSpreadStrategy(BaseStrategy):
     strategy_name = "value_call_spreads"
     bucket = "B"
-    allowed_regimes = ["Recovery", "Bull"]
+    allowed_regimes = ["Bear_Mild", "Recovery", "Bull"]
 
     def __init__(self, config: Dict = None):
         defaults = {

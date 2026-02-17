@@ -1,0 +1,52 @@
+# ═══════════════════════════════════════════════════════════════
+# ML Ranking Model Configuration
+# ═══════════════════════════════════════════════════════════════
+# LightGBM LambdaMART ranker + Triple Barrier labeling + Walk-Forward validation.
+
+# --- Triple Barrier Labeling ---
+labeling:
+  method: "triple_barrier"
+  take_profit_atr_mult: 2.0       # Upper barrier = entry + 2.0 × ATR
+  stop_loss_atr_mult: 1.5         # Lower barrier = entry - 1.5 × ATR
+  max_holding_days: 10            # Vertical barrier (time exit)
+  min_return_for_weak_positive: 0.005  # Return threshold for label=1
+  atr_period: 14                  # ATR lookback for barrier sizing
+
+# --- LightGBM LambdaMART Ranker ---
+ranker:
+  algorithm: "lambdarank"
+  hyperparameters:
+    n_estimators: 300
+    num_leaves: 31
+    learning_rate: 0.05
+    max_depth: 6
+    min_child_samples: 20
+    lambda_l1: 1.0
+    lambda_l2: 1.0
+    subsample: 0.8
+    colsample_bytree: 0.8
+  training:
+    ndcg_eval_at: [5, 10, 20]
+    early_stopping_rounds: 25
+  selection:
+    top_k: 10                    # Number of top stocks to select daily
+    min_score_threshold: 0.0     # Only stocks with positive scores
+
+# --- Walk-Forward Validation ---
+walk_forward:
+  train_months: 24               # Training window
+  val_months: 3                  # Validation window (for early stopping)
+  test_months: 1                 # Out-of-sample test window
+  retrain_every_months: 1        # Retrain frequency (sliding window)
+  top_k: 5                      # K for return spread computation
+
+# --- Integration (Phase 5) ---
+# Controls how the ML ranker integrates with the backtester.
+# ML mode runs ALONGSIDE the proven hardcoded path (additive overlay).
+integration:
+  universe_size: 50              # Top N stocks by market cap (excluding hardcoded 8)
+  top_k: 10                     # Top-K ML picks per day
+  max_ml_positions: 10           # Maximum concurrent ML positions
+  max_ml_per_underlying: 2       # Max ML positions per underlying
+  max_ml_per_sector: 4           # Max ML positions per sector
+  max_daily_new_ml: 5            # Max new ML entries per day

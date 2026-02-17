@@ -207,9 +207,27 @@ class PositionTracker:
             ],
         }
 
+    def remove_position(self, position_id: str) -> bool:
+        """Remove a position (cancelled/expired order, never filled)."""
+        for pos in self.open_positions:
+            if pos.position_id == position_id:
+                self.open_positions.remove(pos)
+                logger.info(f"Position removed (order cancelled): {position_id}")
+                return True
+        return False
+
     def get_positions_by_underlying(self, underlying: str) -> List[Position]:
         """Get all open positions for a specific underlying."""
         return [p for p in self.open_positions if p.underlying == underlying]
+
+    def get_positions_by_strategy(
+        self, strategy_name: str, underlying: str
+    ) -> List[Position]:
+        """Get open positions for a specific strategy+underlying combination."""
+        return [
+            p for p in self.open_positions
+            if p.strategy_name == strategy_name and p.underlying == underlying
+        ]
 
     def get_positions_by_bucket(self, bucket: str) -> List[Position]:
         """Get all open positions for a specific bucket."""

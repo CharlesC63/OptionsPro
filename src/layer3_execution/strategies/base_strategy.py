@@ -66,18 +66,28 @@ class BaseStrategy(ABC):
         event_calendar: Dict,
         ticker: str,
         near_earnings: bool = False,
+        skip_regime_gate: bool = False,
+        skip_timing_gate: bool = False,
     ) -> Tuple[bool, str]:
         """
         Unified gating pipeline — checks ALL layers before entry.
+
+        Args:
+            skip_regime_gate: If True, bypass the regime check. Used for
+                squeeze-driven entries on dynamic tickers where the squeeze
+                state already determines directional conviction.
+            skip_timing_gate: If True, bypass the timing check. Used for
+                ML-routed entries where the ML ranker's 68 features already
+                encode timing signals (squeeze, MACD, ATR, momentum).
 
         Returns:
             (approved: bool, reason: str)
         """
         # Layer 1: Regime check
-        if regime not in self.allowed_regimes:
+        if not skip_regime_gate and regime not in self.allowed_regimes:
             return False, f"Regime {regime} not in {self.allowed_regimes}"
 
-        if regime_confidence < 0.60:
+        if regime_confidence < 0.40:
             return False, f"Regime confidence {regime_confidence:.2f} too low"
 
         # Layer 1.5: Microstructure check
@@ -86,7 +96,7 @@ class BaseStrategy(ABC):
             return False, f"Microstructure rejected: {micro_reason}"
 
         # Layer 1.75: Timing check
-        if not timing.get("entry_approved", False):
+        if not skip_timing_gate and not timing.get("entry_approved", False):
             return False, f"Timing rejected: {timing.get('reason', 'unknown')}"
 
         # Layer 2: Sector rank check

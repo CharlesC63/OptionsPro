@@ -91,6 +91,21 @@ class TimingOrchestrator:
                         f"got {squeeze_signal['squeeze_level']}"
                     )
 
+            if rules.get("prefer_squeeze"):
+                allowed_levels = rules.get("squeeze_levels", ["mid", "high"])
+                squeeze_match = (
+                    squeeze_signal["squeeze_on"]
+                    and squeeze_signal["squeeze_level"] in allowed_levels
+                )
+                checks["prefer_squeeze"] = squeeze_match
+                if squeeze_match:
+                    level_boost = {"low": 0.00, "mid": 0.05, "high": 0.15}
+                    confidence_factors.append(
+                        0.75 + level_boost.get(squeeze_signal["squeeze_level"], 0)
+                    )
+                else:
+                    confidence_factors.append(0.55)
+
             if rules.get("prefer_squeeze_fire"):
                 if squeeze_signal["squeeze_fire"]:
                     checks["squeeze_fire"] = True
@@ -148,6 +163,18 @@ class TimingOrchestrator:
             if rules.get("prefer_10x_confirmation") and adx_signal["ten_x_confirmation"]:
                 confidence_factors.append(0.90)
 
+        # --- VIX level check ---
+        if rules.get("min_vix") is not None:
+            current_vix = 0
+            if microstructure:
+                current_vix = microstructure.get("vix", 0)
+            vix_ok = current_vix >= rules["min_vix"]
+            checks["min_vix"] = vix_ok
+            if not vix_ok:
+                reject_reasons.append(
+                    f"VIX {current_vix:.1f} < min {rules['min_vix']}"
+                )
+
         # --- Microstructure checks ---
         if microstructure and self.features.get("enable_iv_rank_gate", True):
             iv_data = microstructure.get("iv", {})
@@ -175,10 +202,13 @@ class TimingOrchestrator:
 
             if rules.get("require_flow_alignment"):
                 flow_score = flow_data.get("net_premium_score", 0)
-                if squeeze_signal.get("momentum", 0) > 0:
-                    flow_ok = flow_score > 0
+                # Accept neutral flow (within ±0.1) as non-contradictory
+                if abs(flow_score) < 0.1:
+                    flow_ok = True  # neutral flow doesn't contradict
+                elif squeeze_signal.get("momentum", 0) > 0:
+                    flow_ok = flow_score > -0.1  # not strongly bearish
                 else:
-                    flow_ok = flow_score < 0
+                    flow_ok = flow_score < 0.1   # not strongly bullish
                 checks["flow_alignment"] = flow_ok
                 if not flow_ok:
                     reject_reasons.append("Flow does not align with momentum direction")
@@ -210,7 +240,7 @@ class TimingOrchestrator:
         # --- Final decision ---
         all_hard_checks_pass = all(
             v for k, v in checks.items()
-            if k not in ("squeeze_fire",)  # squeeze_fire is a preference, not requirement
+            if k not in ("squeeze_fire", "prefer_squeeze")  # soft gates, not hard requirements
         )
 
         if confidence_factors:

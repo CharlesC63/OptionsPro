@@ -42,6 +42,7 @@ class PositionSizer:
         vix: float,
         bucket: str = "A",
         event_modifier: float = 1.0,
+        current_drawdown: float = 0.0,
     ) -> Dict:
         """
         Calculate position size using Kelly criterion with VIX scaling.
@@ -86,6 +87,9 @@ class PositionSizer:
         # --- VIX Scaling ---
         vix_scale = self._get_vix_scale(vix)
 
+        # --- Drawdown Scaling ---
+        dd_scale = self._get_drawdown_scale(current_drawdown)
+
         # --- Bucket limits ---
         bucket_max = (
             self.position_limits["bucket_a_pct"]
@@ -95,12 +99,22 @@ class PositionSizer:
 
         # --- Final adjusted percentage ---
         adjusted_pct = min(
-            half_kelly * vix_scale * event_modifier,
+            half_kelly * vix_scale * event_modifier * dd_scale,
             bucket_max,
             self.max_position_pct,
         )
 
         position_size = portfolio_value * adjusted_pct
+
+        # Guard against NaN from missing VIX or other data gaps
+        if not np.isfinite(position_size) or position_size <= 0:
+            return {
+                "position_size": 0,
+                "contracts": 0,
+                "kelly_pct": kelly_pct if np.isfinite(kelly_pct) else 0,
+                "adjusted_pct": 0,
+                "reason": "Position size invalid (NaN or non-positive)",
+            }
 
         return {
             "position_size": round(position_size, 2),
@@ -108,10 +122,22 @@ class PositionSizer:
             "kelly_pct": round(kelly_pct, 4),
             "half_kelly_pct": round(half_kelly, 4),
             "vix_scale": vix_scale,
+            "dd_scale": dd_scale,
             "event_modifier": event_modifier,
             "adjusted_pct": round(adjusted_pct, 4),
             "reason": "Sized",
         }
+
+    def _get_drawdown_scale(self, drawdown: float) -> float:
+        """Granular position scaling based on current drawdown."""
+        if drawdown < 0.05:
+            return 1.0
+        elif drawdown < 0.12:
+            return 0.75
+        elif drawdown < 0.18:
+            return 0.50
+        else:
+            return 0.25
 
     def _get_vix_scale(self, vix: float) -> float:
         """Get position size multiplier based on VIX level."""

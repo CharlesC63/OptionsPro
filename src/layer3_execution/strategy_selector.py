@@ -20,7 +20,15 @@ from src.layer3_execution.strategies.bucket_b.leaps_momentum import LEAPSMomentu
 from src.layer3_execution.strategies.bucket_b.diagonals import DiagonalSpreadStrategy
 from src.layer3_execution.strategies.bucket_b.gamma_scalping import GammaScalpingStrategy
 from src.layer3_execution.strategies.bucket_b.atm_straddles import ATMStraddleStrategy
+from src.layer3_execution.strategies.bucket_a.risk_reversals import RiskReversalStrategy
+from src.layer3_execution.strategies.bucket_a.short_premium import ShortPremiumStrategy
 from src.layer3_execution.strategies.bucket_b.value_call_spreads import ValueCallSpreadStrategy
+from src.layer3_execution.strategies.bucket_b.wide_iron_condors import WideIronCondorStrategy
+from src.layer3_execution.strategies.bucket_b.protective_puts import ProtectivePutStrategy
+from src.layer3_execution.strategies.bucket_b.bear_put_diagonals import BearPutDiagonalStrategy
+from src.layer3_execution.strategies.bucket_a.long_calls import LongCallStrategy
+from src.layer3_execution.strategies.bucket_a.long_puts import LongPutStrategy
+from src.layer3_execution.strategies.bucket_a.bear_call_spreads import BearCallSpreadStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +40,20 @@ STRATEGY_REGISTRY = {
     "iron_condors": IronCondorStrategy,
     "bear_put_spreads": BearPutSpreadStrategy,
     "vix_call_spreads": VIXCallSpreadStrategy,
+    "risk_reversals": RiskReversalStrategy,
+    "short_premium": ShortPremiumStrategy,
+    "long_calls": LongCallStrategy,
+    "long_puts": LongPutStrategy,
+    "bear_call_spreads": BearCallSpreadStrategy,
     # Bucket B
     "leaps_momentum": LEAPSMomentumStrategy,
     "diagonals": DiagonalSpreadStrategy,
     "gamma_scalping": GammaScalpingStrategy,
     "atm_straddles": ATMStraddleStrategy,
     "value_call_spreads": ValueCallSpreadStrategy,
+    "wide_iron_condors": WideIronCondorStrategy,
+    "protective_puts": ProtectivePutStrategy,
+    "bear_put_diagonals": BearPutDiagonalStrategy,
 }
 
 

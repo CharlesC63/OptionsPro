@@ -25,11 +25,14 @@ class BullPutSpreadStrategy(BaseStrategy):
             "entry_dte_max": 14,
             "exit_dte_max": 3,
             "profit_target_pct": 0.50,
-            "stop_loss_multiplier": 2.0,
+            "stop_loss_pct": 0.10,
             "short_strike_otm_pct": 0.03,
             "width": 5,
             "delta_short": -0.30,
             "delta_long": -0.50,
+            "min_credit_per_contract": 0.30,    # reject thin credits
+            "min_credit_to_width_ratio": 0.06,   # min 6% of spread width
+            "stop_loss_credit_multiplier": 1.5,   # stop at 1.5x credit received
         }
         if config:
             defaults.update(config)
@@ -97,6 +100,21 @@ class BullPutSpreadStrategy(BaseStrategy):
         if credit <= 0:
             return []
 
+        # Minimum credit filter — reject thin credits with bad risk/reward
+        min_credit = self.config.get("min_credit_per_contract", 0.30)
+        min_ratio = self.config.get("min_credit_to_width_ratio", 0.06)
+        if credit < min_credit:
+            return []
+        if width > 0 and credit / width < min_ratio:
+            return []
+
+        # Credit-based stop: stop at N× credit instead of % of max_loss
+        credit_mult = self.config.get("stop_loss_credit_multiplier", 1.5)
+        if max_loss > 0:
+            stop_loss_pct = min((credit_mult * credit) / max_loss, 0.50)
+        else:
+            stop_loss_pct = self.config["stop_loss_pct"]
+
         order = TradeOrder(
             strategy_name=self.strategy_name,
             underlying=underlying,
@@ -125,9 +143,10 @@ class BullPutSpreadStrategy(BaseStrategy):
             max_loss=round(max_loss * 100, 2),
             max_profit=round(max_profit * 100, 2),
             profit_target_pct=self.config["profit_target_pct"],
+            stop_loss_pct=stop_loss_pct,
             regime=regime,
             reason=f"Bull put spread {short_leg['strike']}/{long_leg['strike']} "
-                   f"for ${credit:.2f} credit, {best_dte} DTE",
+                   f"for ${credit:.2f} credit ({credit/width:.0%} of width), {best_dte} DTE",
         )
 
         logger.info(f"Generated: {order.reason}")

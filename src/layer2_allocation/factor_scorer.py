@@ -31,8 +31,11 @@ SECTOR_MAP = {
 # Regime-specific factor weights
 REGIME_WEIGHTS = {
     "Bull": {"momentum": 0.40, "value": 0.15, "quality": 0.25, "low_vol": 0.20},
+    "Bull_Volatile": {"momentum": 0.25, "value": 0.15, "quality": 0.30, "low_vol": 0.30},
     "Volatile": {"momentum": 0.10, "value": 0.20, "quality": 0.30, "low_vol": 0.40},
     "Bear": {"momentum": 0.10, "value": 0.30, "quality": 0.35, "low_vol": 0.25},
+    "Bear_Mild": {"momentum": 0.20, "value": 0.30, "quality": 0.20, "low_vol": 0.30},
+    "Sideways": {"momentum": 0.15, "value": 0.25, "quality": 0.25, "low_vol": 0.35},
     "Recovery": {"momentum": 0.30, "value": 0.35, "quality": 0.20, "low_vol": 0.15},
 }
 

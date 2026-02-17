@@ -13,6 +13,7 @@ databento:
 
 # ORATS Configuration (IV Surfaces & Rank)
 orats:
+  api_key: "3847d0cb-d832-401c-af8d-e4fe748d1147"
   base_url: "https://api.orats.io/datav2"
   endpoints:
     cores: "/hist/cores"
@@ -94,6 +95,19 @@ alpaca:
   paper_url: "https://paper-api.alpaca.markets"
   live_url: "https://api.alpaca.markets"
   data_url: "https://data.alpaca.markets"
+
+# Polygon.io Configuration (Options Data)
+polygon:
+  calls_per_minute: 95
+  download:
+    max_strike_range_pct: 0.12  # ±12% from ATM
+    max_dte_days: 90            # Max DTE for contract listing extension
+  spread_model:
+    base_spread_pct: 0.015      # Base bid-ask spread
+    moneyness_penalty: 0.04     # Additional spread per unit OTM
+  iv_rank:
+    atm_dte_range: [25, 45]     # DTE range for ATM IV extraction
+    lookback_days: 252          # Rolling window for percentile rank
 
 # FRED Configuration
 fred:

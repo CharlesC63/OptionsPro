@@ -23,6 +23,8 @@ class EventCalendar:
             config = yaml.safe_load(f)
 
         self.finnhub_key = os.getenv("FINNHUB_API_KEY")
+        if not self.finnhub_key:
+            logger.warning("FINNHUB_API_KEY not set — event calendar will return defaults")
         self.high_impact_events = config["finnhub"]["high_impact_events"]
         self.event_actions = config["finnhub"]["event_actions"]
         self.base_url = config["finnhub"]["base_url"]

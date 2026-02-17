@@ -57,9 +57,13 @@ class ADXVolumeFilter:
         ], axis=1).max(axis=1)
 
         # Smoothed TR and DMs (Wilder's smoothing)
-        atr = pd.Series(tr).ewm(span=n, adjust=False).mean()
-        plus_dm_smooth = pd.Series(plus_dm).ewm(span=n, adjust=False).mean()
-        minus_dm_smooth = pd.Series(minus_dm).ewm(span=n, adjust=False).mean()
+        # NOTE: Must pass index=df.index because np.where returns a plain
+        # numpy array.  Without the index the resulting Series would have a
+        # default integer index that mis-aligns with `atr` (DatetimeIndex),
+        # causing all downstream values (plus_di, minus_di, adx) to be NaN.
+        atr = tr.ewm(span=n, adjust=False).mean()
+        plus_dm_smooth = pd.Series(plus_dm, index=df.index).ewm(span=n, adjust=False).mean()
+        minus_dm_smooth = pd.Series(minus_dm, index=df.index).ewm(span=n, adjust=False).mean()
 
         # Directional Indicators
         df["plus_di"] = 100 * plus_dm_smooth / atr.clip(lower=0.001)

@@ -41,6 +41,7 @@ class OrderManager:
         self.submitted_orders: List[ManagedOrder] = []
         self.filled_orders: List[ManagedOrder] = []
         self.rejected_orders: List[ManagedOrder] = []
+        self._multi_leg_orders: Dict[str, List[str]] = {}  # primary_id → [all leg order IDs]
 
     def submit_order(self, trade_order: TradeOrder) -> ManagedOrder:
         """
@@ -114,32 +115,57 @@ class OrderManager:
         """
         Submit a multi-leg options order.
 
-        Note: Alpaca's multi-leg support requires specific API calls.
-        This is a framework that will be adapted to the exact API.
+        Submits ALL legs individually and tracks them together.
+        If any leg fails, cancels all previously submitted legs.
         """
-        # For now, submit legs individually with linked order IDs
-        # In production, use Alpaca's combo order API when available
         logger.info(
             f"Multi-leg order: {len(order.legs)} legs, "
             f"{order.order_type} @ ${order.limit_price}"
         )
 
-        # Submit first leg and track
-        first_order = self._submit_single_leg(
-            TradeOrder(
-                strategy_name=order.strategy_name,
-                underlying=order.underlying,
-                legs=[order.legs[0]],
-                order_type="limit" if order.limit_price else "market",
-                limit_price=order.limit_price,
-                bucket=order.bucket,
-                dte=order.dte,
-            )
-        )
-        return first_order
+        submitted_legs = []
+        for i, leg in enumerate(order.legs):
+            try:
+                leg_order = self._submit_single_leg(
+                    TradeOrder(
+                        strategy_name=order.strategy_name,
+                        underlying=order.underlying,
+                        legs=[leg],
+                        order_type="limit" if order.limit_price else "market",
+                        limit_price=order.limit_price,
+                        bucket=order.bucket,
+                        dte=order.dte,
+                    )
+                )
+                submitted_legs.append(leg_order)
+            except Exception as e:
+                logger.error(
+                    f"Multi-leg order leg {i+1}/{len(order.legs)} failed: {e}. "
+                    f"Cancelling {len(submitted_legs)} previously submitted legs."
+                )
+                self._cancel_submitted_legs(submitted_legs)
+                raise
+
+        # Track all leg order IDs together for fill reconciliation
+        primary_id = str(submitted_legs[0].id)
+        self._multi_leg_orders[primary_id] = [str(o.id) for o in submitted_legs]
+        return submitted_legs[0]
+
+    def _cancel_submitted_legs(self, submitted_legs: list) -> None:
+        """Cancel all submitted legs when a multi-leg order partially fails."""
+        for leg_order in submitted_legs:
+            try:
+                self.broker.cancel_order_by_id(str(leg_order.id))
+                logger.info(f"Cancelled partial leg: {leg_order.id}")
+            except Exception as e:
+                logger.error(f"Failed to cancel partial leg {leg_order.id}: {e}")
 
     def check_fills(self) -> List[ManagedOrder]:
-        """Check status of all submitted orders and update."""
+        """Check status of all submitted orders and update.
+
+        For multi-leg orders, only marks as filled when ALL legs are filled.
+        If any leg is cancelled/expired, cancels remaining legs.
+        """
         newly_filled = []
 
         for managed in list(self.submitted_orders):
@@ -147,29 +173,91 @@ class OrderManager:
                 continue
 
             try:
-                broker_order = self.broker.get_order_by_id(managed.broker_order_id)
-                status = str(broker_order.status)
+                # Check if this is a multi-leg order
+                leg_ids = self._multi_leg_orders.get(managed.broker_order_id)
+                if leg_ids and len(leg_ids) > 1:
+                    all_filled, any_failed = self._check_multi_leg_fills(leg_ids)
+                    if any_failed:
+                        # Cancel remaining legs and mark as rejected
+                        self._cancel_remaining_legs(leg_ids)
+                        managed.status = "rejected"
+                        managed.error = "Multi-leg partial fill — remaining legs cancelled"
+                        self.submitted_orders.remove(managed)
+                        self.rejected_orders.append(managed)
+                        del self._multi_leg_orders[managed.broker_order_id]
+                        logger.warning(
+                            f"Multi-leg order {managed.broker_order_id} partially failed, "
+                            f"cancelled remaining legs"
+                        )
+                    elif all_filled:
+                        managed.status = "filled"
+                        managed.fill_price = float(
+                            self.broker.get_order_by_id(managed.broker_order_id).filled_avg_price or 0
+                        )
+                        managed.filled_at = datetime.now()
+                        self.submitted_orders.remove(managed)
+                        self.filled_orders.append(managed)
+                        newly_filled.append(managed)
+                        del self._multi_leg_orders[managed.broker_order_id]
+                        logger.info(
+                            f"Multi-leg order filled: {managed.trade_order.strategy_name} "
+                            f"({len(leg_ids)} legs) @ ${managed.fill_price}"
+                        )
+                    # else: still pending, check next cycle
+                else:
+                    broker_order = self.broker.get_order_by_id(managed.broker_order_id)
+                    status = str(broker_order.status)
 
-                if status == "filled":
-                    managed.status = "filled"
-                    managed.fill_price = float(broker_order.filled_avg_price or 0)
-                    managed.filled_at = datetime.now()
-                    self.submitted_orders.remove(managed)
-                    self.filled_orders.append(managed)
-                    newly_filled.append(managed)
-                    logger.info(
-                        f"Order filled: {managed.trade_order.strategy_name} "
-                        f"@ ${managed.fill_price}"
-                    )
-                elif status in ("cancelled", "expired"):
-                    managed.status = status
-                    self.submitted_orders.remove(managed)
-                    self.rejected_orders.append(managed)
+                    if status == "filled":
+                        managed.status = "filled"
+                        managed.fill_price = float(broker_order.filled_avg_price or 0)
+                        managed.filled_at = datetime.now()
+                        self.submitted_orders.remove(managed)
+                        self.filled_orders.append(managed)
+                        newly_filled.append(managed)
+                        logger.info(
+                            f"Order filled: {managed.trade_order.strategy_name} "
+                            f"@ ${managed.fill_price}"
+                        )
+                    elif status in ("cancelled", "expired"):
+                        managed.status = status
+                        self.submitted_orders.remove(managed)
+                        self.rejected_orders.append(managed)
 
             except Exception as e:
                 logger.error(f"Fill check error: {e}")
 
         return newly_filled
+
+    def _check_multi_leg_fills(self, leg_ids: List[str]) -> tuple:
+        """Check fill status of all legs in a multi-leg order.
+
+        Returns (all_filled: bool, any_failed: bool).
+        """
+        all_filled = True
+        any_failed = False
+        for leg_id in leg_ids:
+            try:
+                leg_order = self.broker.get_order_by_id(leg_id)
+                status = str(leg_order.status)
+                if status != "filled":
+                    all_filled = False
+                if status in ("cancelled", "expired", "rejected"):
+                    any_failed = True
+            except Exception:
+                all_filled = False
+        return all_filled, any_failed
+
+    def _cancel_remaining_legs(self, leg_ids: List[str]) -> None:
+        """Cancel any unfilled legs in a multi-leg order."""
+        for leg_id in leg_ids:
+            try:
+                leg_order = self.broker.get_order_by_id(leg_id)
+                if str(leg_order.status) not in ("filled", "cancelled", "expired"):
+                    self.broker.cancel_order_by_id(leg_id)
+                    logger.info(f"Cancelled unfilled leg: {leg_id}")
+            except Exception as e:
+                logger.error(f"Failed to cancel leg {leg_id}: {e}")
 
     def cancel_order(self, managed: ManagedOrder) -> bool:
         """Cancel a pending/submitted order."""

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class VIXCallSpreadStrategy(BaseStrategy):
     strategy_name = "vix_call_spreads"
     bucket = "A"
-    allowed_regimes = ["Bear", "Volatile"]
+    allowed_regimes = ["Bear", "Bull_Volatile", "Volatile"]
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -35,12 +35,14 @@ class VIXCallSpreadStrategy(BaseStrategy):
         super().__init__(defaults)
 
     def _check_microstructure(self, micro: Dict) -> Tuple[bool, str]:
-        # VIX calls benefit from negative gamma (vol expansion)
-        gamma = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
+        gamma_regime = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
         flow_dir = micro.get("flow", {}).get("flow_direction", "neutral")
 
         if flow_dir == "bullish":
             return False, "Bullish flow — VIX unlikely to spike"
+        # Positive gamma = pinning/low vol — VIX unlikely to spike
+        if gamma_regime == "POSITIVE_GAMMA":
+            return False, "Positive gamma — suppressed vol, VIX spike unlikely"
 
         return True, "OK"
 

@@ -1,7 +1,42 @@
 # ═══════════════════════════════════════════════════════════════
-# Regime Detection Configuration — 4-State HMM
+# Regime Detection Configuration — KMRF (KAMA + Enhanced Rules)
 # ═══════════════════════════════════════════════════════════════
 
+# Active detector
+active_detector: full_kmrf
+
+# Full KMRF — KAMA + MSR + Random Forest (5-state)
+full_kmrf:
+  kama_period: 10
+  kama_fast: 2
+  kama_slow: 30
+  kama_er_flat_threshold: 0.10   # ER below this = Sideways
+  msr_k_regimes: 2               # Low-vol / High-vol
+  msr_fallback_rv_percentile: 75 # Fallback if MSR fails to converge
+  rf_n_estimators: 220           # From KMRF paper (equities optimal)
+  rf_max_depth: 13
+  rf_min_samples_split: 76
+  rf_min_samples_leaf: 34
+  rf_max_features: "sqrt"
+  rf_class_weight: "balanced"
+  rf_random_state: 42
+  training_lookback_years: 2
+  min_training_samples: 400
+
+# Rule-based KMRF (fallback)
+kmrf:
+  kama_period: 10
+  kama_fast: 2
+  kama_slow: 30
+  vix_volatile_threshold: 28.0
+  rv_volatile_threshold: 0.25
+  vix_bull_ceiling: 22.0
+  vix_bear_floor: 22.0
+  kama_er_bear_min: 0.20
+  kama_er_bull_min: 0.15
+  vix_slope_recovery_threshold: -0.10
+
+# HMM (retained for live trading / future use)
 hmm:
   n_states: 4
   covariance_type: "full"
@@ -17,9 +52,13 @@ features:
 
 regime_names:
   0: "Bull"
-  1: "Volatile"
+  1: "Bull_Volatile"
   2: "Bear"
-  3: "Recovery"
+  3: "Bear_Mild"
+  4: "Sideways"
+  # Legacy (for rule-based KMRF fallback)
+  5: "Volatile"
+  6: "Recovery"
 
 # Minimum confidence to act on regime signal
 transition_threshold: 0.70
@@ -30,7 +69,7 @@ lookback:
   returns_window: 1
   feature_history_days: 252
 
-# Retraining schedule
+# Retraining schedule (HMM only)
 retraining:
   frequency_days: 30
   min_samples: 1260  # 5 years of daily data

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class LEAPSMomentumStrategy(BaseStrategy):
     strategy_name = "leaps_momentum"
     bucket = "B"
-    allowed_regimes = ["Bull", "Recovery"]
+    allowed_regimes = ["Bull", "Bull_Volatile", "Recovery"]
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -30,6 +30,7 @@ class LEAPSMomentumStrategy(BaseStrategy):
             "target_delta": 0.75,
             "min_delta": 0.70,
             "max_delta": 0.80,
+            "max_debit_per_contract": 150.0,  # $150/share = $15K/contract cap
         }
         if config:
             defaults.update(config)
@@ -39,10 +40,13 @@ class LEAPSMomentumStrategy(BaseStrategy):
         iv_rank = micro.get("iv", {}).get("iv_rank", 50)
         flow_dir = micro.get("flow", {}).get("flow_direction", "neutral")
 
-        if iv_rank > 60:
+        if iv_rank > 70:
             return False, f"IV rank {iv_rank:.0f} too expensive for LEAPS"
         if flow_dir == "bearish":
             return False, "Bearish flow contradicts momentum LEAPS"
+        # GEX: no hard block — LEAPS momentum benefits from trends in all
+        # gamma regimes. Negative gamma amplifies moves (best), positive gamma
+        # pins but doesn't prevent multi-day momentum.
 
         return True, "OK"
 
@@ -71,10 +75,12 @@ class LEAPSMomentumStrategy(BaseStrategy):
         calls = calls[calls["dte"] == best_dte].sort_values("strike")
 
         # Find strike with target delta (~0.75)
-        if "delta" in calls.columns:
+        has_delta = "delta" in calls.columns and calls["delta"].notna().any()
+        if has_delta:
             target = self.config["target_delta"]
-            calls["delta_diff"] = abs(calls["delta"] - target)
-            best = calls.loc[calls["delta_diff"].idxmin()]
+            valid = calls[calls["delta"].notna()].copy()
+            valid["delta_diff"] = abs(valid["delta"] - target)
+            best = valid.loc[valid["delta_diff"].idxmin()]
         else:
             # Approximate 0.75 delta ≈ slightly ITM
             target_strike = underlying_price * 0.95
@@ -85,6 +91,25 @@ class LEAPSMomentumStrategy(BaseStrategy):
         extrinsic = debit - intrinsic
 
         if debit <= 0:
+            return []
+
+        # v4.0: Cap per-contract cost — prevents oversized positions on
+        # expensive underlyings (NVDA ~$440/share = $44K/contract)
+        max_debit = self.config.get("max_debit_per_contract", 150.0)
+        if debit > max_debit:
+            logger.debug(
+                f"LEAPS {underlying}: debit ${debit:.2f} exceeds "
+                f"max ${max_debit:.2f} — skipping"
+            )
+            return []
+
+        # v4.0: Require meaningful time value (>5% of debit).
+        # Deep ITM calls with tiny extrinsic are just expensive stock proxies.
+        if extrinsic < debit * 0.05:
+            logger.debug(
+                f"LEAPS {underlying}: extrinsic ${extrinsic:.2f} < 5% of "
+                f"debit ${debit:.2f} — too deep ITM"
+            )
             return []
 
         order = TradeOrder(

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class GammaScalpingStrategy(BaseStrategy):
     strategy_name = "gamma_scalping"
     bucket = "B"
-    allowed_regimes = ["Volatile", "Recovery"]
+    allowed_regimes = ["Sideways", "Volatile", "Recovery"]
 
     def __init__(self, config: Dict = None):
         defaults = {

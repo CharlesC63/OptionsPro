@@ -1,0 +1,45 @@
+# ═══════════════════════════════════════════════════════════════
+# ML Feature Pipeline Configuration
+# ═══════════════════════════════════════════════════════════════
+# Controls feature computation for the LightGBM LambdaMART ranker.
+# Each engine can be independently enabled/disabled and configured.
+
+feature_pipeline:
+  min_history_days: 300   # Minimum OHLCV history needed for reliable features
+
+  # --- TTM Squeeze Features ---
+  squeeze:
+    enabled: true
+    multi_scale: [10, 20, 40]     # Periods for squeeze detection
+    bb_mult: 2.0                  # Bollinger Band std multiplier
+    kc_mults: [1.0, 1.5, 2.0]    # Keltner Channel ATR multipliers (high/mid/low)
+    linreg_length: 20             # Linear regression window for momentum
+    zscore_window: 60             # Rolling z-score window for width ratio
+
+  # --- MACD Features ---
+  macd:
+    enabled: true
+    timeframes: [[8, 24], [12, 26], [16, 48], [32, 96]]  # Multi-TF (fast, slow)
+    signal_period: 9              # Signal line EMA period
+    vol_window: 63                # Volatility normalization window
+    divergence_window: 20         # Lookback for divergence detection
+
+  # --- ATR & Volatility Features ---
+  atr:
+    enabled: true
+    periods: [7, 14, 21]          # ATR computation periods
+    zscore_window: 63             # Z-score lookback for regime detection
+    percentile_window: 252        # Rolling percentile rank window
+    gk_window: 21                 # Garman-Klass vol estimator window
+
+  # --- Momentum & Cross-Sectional Features ---
+  momentum:
+    enabled: true
+    windows: [5, 21, 63, 126, 252]  # Return computation horizons (days)
+    rsi_period: 14                   # RSI lookback period
+    volume_avg_period: 20            # Volume moving average period
+
+  # --- Cross-Sectional Transformations ---
+  cross_sectional:
+    rank_features: true    # Percentile rank transform (makes features comparable)
+    zscore_features: false # Z-score transform (alternative to rank)

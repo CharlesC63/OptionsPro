@@ -20,17 +20,28 @@ bucket_b:
   hold_days_min: 10
   hold_days_max: 35
 
-# Strategy-to-regime mapping
+# Strategy-to-regime mapping (5-state KMRF)
+# Each regime gets a diverse set; microstructure/timing gates do fine filtering
 regime_strategies:
   Bull:
-    bucket_a: ["bull_call_spreads", "bull_put_spreads"]
+    bucket_a: ["bull_call_spreads", "risk_reversals"]
     bucket_b: ["leaps_momentum", "diagonals"]
-  Volatile:
-    bucket_a: ["iron_condors"]
-    bucket_b: ["gamma_scalping", "wide_iron_condors"]
+  Bull_Volatile:
+    bucket_a: ["bull_call_spreads", "risk_reversals"]
+    bucket_b: ["leaps_momentum"]
   Bear:
     bucket_a: ["bear_put_spreads", "vix_call_spreads"]
     bucket_b: ["protective_puts", "bear_put_diagonals"]
+  Bear_Mild:
+    bucket_a: ["short_premium", "risk_reversals", "bear_put_spreads"]
+    bucket_b: ["value_call_spreads"]
+  Sideways:
+    bucket_a: ["iron_condors", "short_premium"]
+    bucket_b: ["atm_straddles", "wide_iron_condors"]
+  # Legacy fallback (rule-based KMRF)
+  Volatile:
+    bucket_a: ["iron_condors"]
+    bucket_b: ["gamma_scalping", "wide_iron_condors"]
   Recovery:
     bucket_a: ["risk_reversals", "short_premium"]
     bucket_b: ["atm_straddles", "value_call_spreads"]
@@ -83,6 +94,7 @@ strategies:
     min_delta: 0.70
     max_delta: 0.80
     min_dte: 180
+    max_debit_per_contract: 150.0  # v4.0: $150/share = $15K/contract cap
 
   diagonals:
     long_dte_min: 45
@@ -107,6 +119,48 @@ strategies:
     delta_short: 0.30
     width: 5
     min_value_score: 0.6
+
+  risk_reversals:
+    put_otm_pct: 0.03
+    call_otm_pct: 0.02
+
+  short_premium:
+    call_otm_pct: 0.03
+    put_otm_pct: 0.03
+    min_iv_rank: 40
+
+  wide_iron_condors:
+    call_otm_pct: 0.05
+    put_otm_pct: 0.05
+    width: 10
+
+  protective_puts:
+    otm_pct: 0.05
+    max_debit_pct: 0.02
+
+  bear_put_diagonals:
+    long_itm_pct: 0.02
+    short_otm_pct: 0.03
+    short_dte_min: 5
+    short_dte_max: 10
+
+  # v5: Simple directional strategies for dynamic scanner
+  long_calls:
+    target_delta: 0.50
+    min_delta: 0.40
+    max_delta: 0.60
+
+  long_puts:
+    target_delta: -0.50
+    min_delta: -0.60
+    max_delta: -0.40
+
+  bear_call_spreads:
+    short_strike_otm_pct: 0.03
+    width: 5
+    min_credit_per_contract: 0.30
+    min_credit_to_width_ratio: 0.06
+    stop_loss_credit_multiplier: 1.5
 
 # Sector ETF mapping for GICS sectors
 sector_etfs:

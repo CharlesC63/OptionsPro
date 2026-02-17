@@ -24,8 +24,8 @@ class OptionsDataProvider:
         try:
             self.databento = DatabentoClient()
             self._use_databento = True
-        except Exception:
-            logger.warning("Databento unavailable, falling back to yfinance")
+        except Exception as e:
+            logger.warning(f"Databento unavailable ({e}), falling back to yfinance")
             self._use_databento = False
 
     def get_chain(
@@ -59,8 +59,14 @@ class OptionsDataProvider:
             logger.warning(f"No Databento chain for {underlying}, trying yfinance")
             return self._chain_from_yfinance(underlying, dte_min, dte_max)
 
-        # Databento fields vary by schema; normalize to standard format
-        df["dte"] = (pd.to_datetime(df.get("expiration", pd.NaT)) - pd.Timestamp(today)).dt.days
+        # Validate required columns before normalization
+        if "expiration" not in df.columns:
+            logger.warning(f"No expiration column in Databento chain for {underlying}, trying yfinance")
+            return self._chain_from_yfinance(underlying, dte_min, dte_max)
+
+        df["expiration"] = pd.to_datetime(df["expiration"], errors="coerce")
+        df = df.dropna(subset=["expiration"])
+        df["dte"] = (df["expiration"] - pd.Timestamp(today)).dt.days
         df = df[(df["dte"] >= dte_min) & (df["dte"] <= dte_max)]
         return df
 

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class BullCallSpreadStrategy(BaseStrategy):
     strategy_name = "bull_call_spreads"
     bucket = "A"
-    allowed_regimes = ["Bull", "Recovery"]
+    allowed_regimes = ["Bull", "Bull_Volatile", "Recovery"]
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -25,7 +25,7 @@ class BullCallSpreadStrategy(BaseStrategy):
             "entry_dte_max": 14,
             "exit_dte_max": 3,
             "profit_target_pct": 0.40,
-            "stop_loss_pct": 0.50,
+            "stop_loss_pct": 0.40,
             "short_strike_otm_pct": 0.03,
             "width": 5,
             "delta_long": 0.50,
@@ -38,7 +38,7 @@ class BullCallSpreadStrategy(BaseStrategy):
     def _check_microstructure(self, micro: Dict) -> Tuple[bool, str]:
         """
         Bull call spread requires:
-            - IV rank < 60 (not overpaying for premium)
+            - IV rank < 70 (not overpaying for premium)
             - Flow not bearish
             - Gamma not strongly negative
         """
@@ -46,7 +46,7 @@ class BullCallSpreadStrategy(BaseStrategy):
         flow_dir = micro.get("flow", {}).get("flow_direction", "neutral")
         gamma = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
 
-        if iv_rank > 60:
+        if iv_rank > 70:
             return False, f"IV rank {iv_rank:.0f} too expensive for debit spread"
         if flow_dir == "bearish":
             return False, "Flow is bearish — contradicts bullish spread"

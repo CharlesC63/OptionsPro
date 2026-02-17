@@ -13,8 +13,11 @@ logger = logging.getLogger(__name__)
 # Regime-based bucket allocation
 BUCKET_SPLIT = {
     "Bull": {"bucket_a": 0.40, "bucket_b": 0.60},
+    "Bull_Volatile": {"bucket_a": 0.45, "bucket_b": 0.55},
     "Volatile": {"bucket_a": 0.50, "bucket_b": 0.50},
     "Bear": {"bucket_a": 0.60, "bucket_b": 0.40},
+    "Bear_Mild": {"bucket_a": 0.45, "bucket_b": 0.55},
+    "Sideways": {"bucket_a": 0.50, "bucket_b": 0.50},
     "Recovery": {"bucket_a": 0.35, "bucket_b": 0.65},
 }
 

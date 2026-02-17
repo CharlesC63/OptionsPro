@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class IronCondorStrategy(BaseStrategy):
     strategy_name = "iron_condors"
     bucket = "A"
-    allowed_regimes = ["Volatile", "Bull"]
+    allowed_regimes = ["Sideways", "Bull_Volatile", "Volatile", "Bull"]
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -46,7 +46,7 @@ class IronCondorStrategy(BaseStrategy):
         flow_score = abs(micro.get("flow", {}).get("net_premium_score", 0))
         gamma = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
 
-        if iv_rank < 50:
+        if iv_rank < 35:
             return False, f"IV rank {iv_rank:.0f} too low for premium selling"
         if flow_score > 0.7:
             return False, f"Flow too directional ({flow_score:.2f}) for iron condor"

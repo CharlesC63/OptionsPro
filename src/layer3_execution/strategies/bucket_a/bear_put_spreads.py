@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class BearPutSpreadStrategy(BaseStrategy):
     strategy_name = "bear_put_spreads"
     bucket = "A"
-    allowed_regimes = ["Bear", "Volatile"]
+    allowed_regimes = ["Bear", "Bear_Mild", "Volatile"]
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -36,11 +36,15 @@ class BearPutSpreadStrategy(BaseStrategy):
     def _check_microstructure(self, micro: Dict) -> Tuple[bool, str]:
         iv_rank = micro.get("iv", {}).get("iv_rank", 50)
         flow_dir = micro.get("flow", {}).get("flow_direction", "neutral")
+        gamma_regime = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
 
         if iv_rank > 70:
             return False, f"IV rank {iv_rank:.0f} too expensive for debit spread"
         if flow_dir == "bullish":
             return False, "Bullish flow contradicts bear put spread"
+        # Positive gamma = mean-reverting — works against directional bear plays
+        if gamma_regime == "POSITIVE_GAMMA":
+            return False, "Positive gamma — mean-reversion opposes bear thesis"
 
         return True, "OK"
 

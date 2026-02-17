@@ -6,6 +6,7 @@ kelly:
   fraction: 0.50  # Half-Kelly for conservative sizing
   min_edge: 0.05  # Minimum edge required to trade
   max_position_pct: 0.10  # Never more than 10% in one trade
+  max_position_pct_dynamic: 0.06  # 6% max per dynamic stock (unified pipeline)
   vix_scaling:
     low: 1.0      # VIX < 15
     medium: 0.75   # VIX 15-25
@@ -20,9 +21,11 @@ position_limits:
   bucket_a_pct: 0.05   # Max 5% per Bucket A trade
   bucket_b_pct: 0.08   # Max 8% per Bucket B trade
   portfolio_heat: 0.80  # Max 80% capital deployed
-  max_positions: 12
-  max_per_sector: 3
-  max_per_underlying: 2
+  max_positions: 20
+  max_per_sector: 5
+  max_per_underlying: 3
+  max_per_underlying_dynamic: 2  # Dynamic stocks get tighter limit
+  max_positions_total: 20  # v5: increased for more dynamic capacity (was 16)
   max_correlated: 0.60  # Max correlation between positions
 
 greeks_limits:

@@ -1,0 +1,59 @@
+# ═══════════════════════════════════════════════════════════════
+# Universe Configuration — TTM Squeeze Dynamic Scanner
+# ═══════════════════════════════════════════════════════════════
+
+hardcoded:
+  mag_5:
+    - AAPL
+    - MSFT
+    - NVDA
+    - META
+    - GOOGL
+
+  index_etfs:
+    - SPY
+    - QQQ
+    - IWM
+
+  rules:
+    max_positions_per_ticker: 3
+    max_risk_pct_per_ticker: 0.08
+
+dynamic_scan:
+  # Stage 1: Liquidity filters
+  liquidity:
+    min_avg_options_volume: 10000
+    max_atm_bid_ask_spread: 0.15
+    min_market_cap: 2_000_000_000
+    min_stock_price: 10
+
+  # Stage 2: TTM Squeeze parameters
+  ttm_squeeze:
+    length: 20
+    nBB: 2.0
+    nK_high: 1.0
+    nK_mid: 1.5
+    nK_low: 2.0
+    min_squeeze_bars_straddle: 15
+    min_squeeze_bars_condor: 6
+    min_squeeze_bars_firing: 2
+    momentum_bullish_min: 0.5
+    momentum_bearish_max: -0.5
+
+  # Stage 3: Position limits for dynamic stocks
+  dynamic_limits:
+    max_positions_per_ticker: 2
+    max_risk_pct_per_ticker: 0.03
+    max_dynamic_portfolio_pct: 0.35
+    max_sector_concentration: 0.20
+    max_daily_new_dynamic: 5
+
+# Signal scoring weights
+scoring:
+  squeeze_firing_bonus: 1.3
+  high_squeeze_bonus: 1.15
+  mid_squeeze_bonus: 1.0
+  hardcoded_bonus: 1.1
+
+# Metadata file path
+metadata_path: "data/broad_universe_metadata.csv"

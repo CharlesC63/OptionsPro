@@ -95,7 +95,7 @@ class MicrostructureOrchestrator:
             return {
                 "primary_action": "SELL_PREMIUM",
                 "confidence": 0.85,
-                "strategies": ["iron_condors", "credit_spreads"],
+                "strategies": ["iron_condors", "bull_put_spreads"],
                 "reason": (
                     f"Positive gamma + IV rank {iv_rank:.0f} + neutral flow"
                 ),

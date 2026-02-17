@@ -18,14 +18,14 @@ logger = logging.getLogger(__name__)
 class ATMStraddleStrategy(BaseStrategy):
     strategy_name = "atm_straddles"
     bucket = "B"
-    allowed_regimes = ["Recovery", "Volatile"]
+    allowed_regimes = ["Sideways", "Recovery", "Volatile"]
 
     def __init__(self, config: Dict = None):
         defaults = {
             "entry_dte_min": 30,
             "entry_dte_max": 60,
             "exit_dte_max": 14,
-            "profit_target_pct": 0.50,
+            "profit_target_pct": 0.30,
             "stop_loss_pct": 0.30,
             "max_iv_rank": 40,
             "min_expected_move_ratio": 1.2,
@@ -36,9 +36,13 @@ class ATMStraddleStrategy(BaseStrategy):
 
     def _check_microstructure(self, micro: Dict) -> Tuple[bool, str]:
         iv_rank = micro.get("iv", {}).get("iv_rank", 50)
+        gamma_regime = micro.get("gamma", {}).get("gamma_regime", "NEUTRAL_GAMMA")
 
         if iv_rank > self.config["max_iv_rank"]:
             return False, f"IV rank {iv_rank:.0f} too high for buying straddles"
+        # Positive gamma = low realized vol — straddles need big moves
+        if gamma_regime == "POSITIVE_GAMMA":
+            return False, "Positive gamma — suppressed realized vol hurts straddles"
 
         return True, "OK"
 

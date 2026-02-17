@@ -21,50 +21,55 @@ adx_volume:
 
 timing_orchestrator:
   strategies:
-    iron_condor:
-      require_squeeze: true
-      squeeze_levels: ['mid', 'high']
-      max_adx: 25
-      require_positive_gamma: true
-      require_iv_rank_above: 50
-      max_flow_directional: 0.7
-      min_confidence: 0.75
+    # Names must match strategy_name in each strategy class (plural forms)
+    iron_condors:
+      prefer_squeeze: true
+      squeeze_levels: ['low', 'mid', 'high']
+      max_adx: 35
+      require_positive_gamma: false
+      require_iv_rank_above: 30
+      max_flow_directional: 0.8
+      min_confidence: 0.55
 
-    bull_call_spread:
+    bull_call_spreads:
       prefer_squeeze_fire: true
-      min_momentum: 0.3
       min_adx: 15
       require_flow_alignment: true
-      min_confidence: 0.70
+      min_confidence: 0.55
 
-    bear_put_spread:
+    bull_put_spreads:
       prefer_squeeze_fire: true
-      max_momentum: -0.3
       min_adx: 15
       require_flow_alignment: true
-      min_confidence: 0.70
+      min_confidence: 0.55
+
+    bear_put_spreads:
+      prefer_squeeze_fire: true
+      min_adx: 15
+      require_flow_alignment: true
+      min_confidence: 0.55
 
     leaps_momentum:
       require_trend: true
       trend_direction: 'long'
-      min_adx: 20
+      min_adx: 16
       prefer_10x_confirmation: true
-      require_flow_bullish: true
-      min_confidence: 0.75
+      require_flow_alignment: true
+      min_confidence: 0.55
 
-    atm_straddle:
-      require_squeeze: true
+    atm_straddles:
+      prefer_squeeze: true
       squeeze_levels: ['mid', 'high']
-      max_adx: 20
-      require_iv_rank_below: 40
-      min_confidence: 0.70
+      max_adx: 30          # v3.4: relaxed from 25 to allow more entries
+      require_iv_rank_below: 50  # v3.4: relaxed from 45
+      min_confidence: 0.55  # v3.4: relaxed from 0.60
 
     gamma_scalping:
       max_adx: 25
       require_iv_rank_below: 50
       min_confidence: 0.65
 
-    vix_call_spread:
+    vix_call_spreads:
       min_vix: 20
       prefer_squeeze_fire: true
       min_confidence: 0.65
@@ -72,12 +77,38 @@ timing_orchestrator:
     diagonals:
       prefer_squeeze_fire: true
       min_adx: 15
+      min_confidence: 0.55
+
+    value_call_spreads:
+      min_adx: 20
+      require_flow_alignment: true
+      prefer_squeeze_fire: true
       min_confidence: 0.70
 
-    value_call_spread:
+    # New strategies — basic timing rules
+    risk_reversals:
+      prefer_squeeze_fire: true
       min_adx: 15
-      require_flow_alignment: true
+      min_confidence: 0.55
+
+    short_premium:
+      max_adx: 20
+      require_iv_rank_above: 50
+      min_confidence: 0.60
+
+    wide_iron_condors:
+      require_squeeze: true
+      squeeze_levels: ['low', 'mid', 'high']
+      max_adx: 25
       min_confidence: 0.65
+
+    protective_puts:
+      min_confidence: 0.60
+
+    bear_put_diagonals:
+      prefer_squeeze_fire: true
+      min_adx: 15
+      min_confidence: 0.55
 
 features:
   enable_squeeze_filter: true

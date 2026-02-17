@@ -14,8 +14,6 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 import pandas as pd
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import QueuePool
 
 logger = logging.getLogger(__name__)
 
@@ -24,10 +22,22 @@ class TradingDatabase:
     """PostgreSQL interface for the trading journal and analytics."""
 
     def __init__(self, connection_url: Optional[str] = None):
-        url = connection_url or os.getenv(
-            "DATABASE_URL",
-            "postgresql://trader:password@localhost:5432/trading_journal",
-        )
+        try:
+            from sqlalchemy import create_engine, text
+            from sqlalchemy.pool import QueuePool
+        except ImportError:
+            raise ImportError(
+                "sqlalchemy is required for database features. "
+                "Install with: pip install sqlalchemy"
+            )
+
+        self._text = text  # Store for use in methods
+
+        url = connection_url or os.getenv("DATABASE_URL")
+        if not url:
+            raise ValueError(
+                "DATABASE_URL environment variable not set — database features disabled"
+            )
         self.engine = create_engine(
             url,
             poolclass=QueuePool,
@@ -119,7 +129,7 @@ class TradingDatabase:
             for statement in schema.split(";"):
                 statement = statement.strip()
                 if statement:
-                    conn.execute(text(statement))
+                    conn.execute(self._text(statement))
 
         logger.info("Database schema initialized")
 
@@ -127,7 +137,7 @@ class TradingDatabase:
         """Log a trade entry or exit to the journal."""
         with self.engine.begin() as conn:
             conn.execute(
-                text("""
+                self._text("""
                     INSERT INTO trades (
                         position_id, strategy_name, underlying, bucket,
                         regime, entry_date, entry_price, max_profit, max_loss,
@@ -153,7 +163,7 @@ class TradingDatabase:
         """Log daily portfolio performance snapshot."""
         with self.engine.begin() as conn:
             conn.execute(
-                text("""
+                self._text("""
                     INSERT INTO daily_performance (
                         date, portfolio_value, daily_pnl, daily_pnl_pct,
                         drawdown_pct, peak_equity, regime, open_positions,
@@ -192,13 +202,13 @@ class TradingDatabase:
         query += " ORDER BY entry_date DESC"
 
         with self.engine.connect() as conn:
-            return pd.read_sql(text(query), conn, params=params)
+            return pd.read_sql(self._text(query), conn, params=params)
 
     def get_performance_summary(self, days: int = 30) -> Dict:
         """Get performance summary for the last N days."""
         with self.engine.connect() as conn:
             result = conn.execute(
-                text("""
+                self._text("""
                     SELECT
                         COUNT(*) as total_trades,
                         SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END) as wins,

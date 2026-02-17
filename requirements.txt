@@ -9,7 +9,7 @@ polars>=0.20.0
 scipy>=1.11.0
 
 # Trading & Market Data
-databento>=0.34.0
+polygon-api-client>=1.14.0
 alpaca-py>=0.8.2
 yfinance>=0.2.33
 fredapi>=0.5.1

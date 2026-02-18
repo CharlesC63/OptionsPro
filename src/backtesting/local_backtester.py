@@ -1397,7 +1397,8 @@ class LocalBacktester:
                 event_calendar=event_status,
                 ticker=underlying,
                 near_earnings=False,
-                skip_timing_gate=bool(strategy_override),
+                skip_regime_gate=bool(strategy_override),  # Dynamic: skip regime (router already decided)
+                skip_timing_gate=False,                     # Always enforce timing gate
             )
             ml_prob = None
 
@@ -1480,6 +1481,19 @@ class LocalBacktester:
             if chain.empty:
                 continue
 
+            # Chain-underlying integrity check: verify strikes are plausible
+            # for this underlying's price (catches SPY chain contamination)
+            if "strike" in chain.columns and underlying_price > 0:
+                median_strike = chain["strike"].median()
+                if median_strike > 0:
+                    ratio = median_strike / underlying_price
+                    if ratio > 5.0 or ratio < 0.2:
+                        logger.warning(
+                            f"Chain-underlying mismatch: {underlying} price={underlying_price:.2f}, "
+                            f"median strike={median_strike:.0f} (ratio={ratio:.1f}) — skipping"
+                        )
+                        continue
+
             try:
                 orders = strategy.generate_orders(
                     underlying=underlying,
@@ -1498,6 +1512,7 @@ class LocalBacktester:
                 entry_price = self.pricer.get_entry_price(order, chain)
                 if entry_price is None:
                     continue
+
 
                 pos = self.position_tracker.add_position(
                     strategy_name=order.strategy_name,
@@ -2072,8 +2087,13 @@ class LocalBacktester:
         Treatment: SAME _check_entries() as hardcoded tickers (regime strategies,
         full gating, strategy-specific exits, vol_ratio scaling).
         """
-        # Only scan in allowed regimes (Bull, Bull_Volatile, Recovery)
-        allowed_regimes = self.b3_config.get("b3_scanner", {}).get(
+        # Check B3 scanner enabled
+        b3_scanner = self.b3_config.get("b3_scanner", {})
+        if not b3_scanner.get("enabled", True):
+            return
+
+        # Only scan in allowed regimes
+        allowed_regimes = b3_scanner.get(
             "allowed_regimes", ["Bull", "Bull_Volatile", "Recovery"]
         )
         if regime not in allowed_regimes:
@@ -2129,6 +2149,7 @@ class LocalBacktester:
             return
 
         # ── RANK: ML if available, else B3 composite score ──
+        # Sort by abs(b3_score) so both bull AND bear candidates get ranked fairly
         if self._b3_ml_ranker and getattr(self._b3_ml_ranker, 'model', None) is not None:
             cand_dicts = [{"b3_data": s.b3_data, "ticker": s.ticker,
                            "sector_rank": self._get_dynamic_sector_rank(s.sector, sector_rankings)}
@@ -2138,7 +2159,7 @@ class LocalBacktester:
             ranked = [ticker_to_scan[d["ticker"]] for d in ranked_dicts
                       if d["ticker"] in ticker_to_scan]
         else:
-            ranked = sorted(candidates, key=lambda s: s.b3_score, reverse=True)
+            ranked = sorted(candidates, key=lambda s: abs(s.b3_score), reverse=True)
 
         # ── ROUTE TOP N THROUGH PROVEN PIPELINE ──
         for scan in ranked[:20]:
@@ -2176,32 +2197,37 @@ class LocalBacktester:
             # Sector rank for this ticker
             sr_rank = self._get_dynamic_sector_rank(scan.sector, sector_rankings)
 
-            # v5: Feature-to-strategy routing (replaces static allowed list)
+            # v7: Regime-adaptive multi-strategy routing
             from src.universe.universe_manager import SqueezeState
             iv_rank = scan.iv_rank if scan.iv_rank is not None else 50.0
-            strategy_name = self._dynamic_router.route(
+            strategy_list = self._dynamic_router.route(
                 b3_score=scan.b3_score,
                 iv_rank=iv_rank,
                 adx=scan.adx,
+                regime=regime,
                 squeeze_fired=(scan.squeeze_state in (SqueezeState.FIRING_BULL, SqueezeState.FIRING_BEAR)),
                 momentum=scan.momentum,
+                vix=vix,
             )
-            if strategy_name is None:
+            if not strategy_list:
                 continue
 
-            # ── UNIFIED ENTRY WITH STRATEGY OVERRIDE ──
+            # ── UNIFIED ENTRY: try each routed strategy ──
             entries_before = self.daily_trade_count
-            self._check_entries(
-                date, chain, price, ticker, regime, confidence,
-                micro_signals, squeeze_signal, adx_signal,
-                sector_scores, event_status, dd_status, vix,
-                is_dynamic=True,
-                sector_rank_override=sr_rank,
-                scan=scan,
-                strategy_override=strategy_name,
-            )
+            for strategy_name in strategy_list:
+                if dynamic_today >= max_daily_dynamic:
+                    break
+                self._check_entries(
+                    date, chain, price, ticker, regime, confidence,
+                    micro_signals, squeeze_signal, adx_signal,
+                    sector_scores, event_status, dd_status, vix,
+                    is_dynamic=True,
+                    sector_rank_override=sr_rank,
+                    scan=scan,
+                    strategy_override=strategy_name,
+                )
             if self.daily_trade_count > entries_before:
-                dynamic_today += 1
+                dynamic_today += (self.daily_trade_count - entries_before)
 
     def _get_dynamic_sector_rank(self, sector: str, sector_rankings: list) -> int:
         """Get sector rank from rotation rankings for dynamic tickers."""
@@ -2222,18 +2248,24 @@ class LocalBacktester:
         dynamic_limits = self.universe_config.get("dynamic_scan", {}).get("dynamic_limits", {})
         max_pct = dynamic_limits.get("max_dynamic_portfolio_pct", 0.50)
         max_sector = dynamic_limits.get("max_sector_concentration", 0.20)
+        # Also enforce max_dynamic_capital_pct from b3_config
+        b3_limits = self.b3_config.get("b3_scanner", {}).get("limits", {})
+        max_dyn_cap_pct = b3_limits.get("max_dynamic_capital_pct", max_pct)
+        max_pct = min(max_pct, max_dyn_cap_pct)
 
         # Total dynamic exposure + sector matching
+        # Use max_loss as risk proxy (more accurate than entry_price for credit structures)
         dynamic_exposure = 0.0
         sector_exposure = 0.0
         scan_sector = scan.sector  # sector from metadata (e.g. "Technology")
         for p in self.position_tracker.open_positions:
             meta = getattr(p, "metadata", {}) or {}
             if meta.get("is_dynamic", False):
-                dynamic_exposure += abs(p.entry_price)
+                risk = p.max_loss if p.max_loss > 0 else abs(p.entry_price)
+                dynamic_exposure += risk
                 p_sector = meta.get("sector", "")
                 if p_sector and p_sector == scan_sector:
-                    sector_exposure += abs(p.entry_price)
+                    sector_exposure += risk
 
         if self.current_equity > 0:
             if dynamic_exposure / self.current_equity > max_pct:

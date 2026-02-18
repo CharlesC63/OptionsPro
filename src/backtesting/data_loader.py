@@ -642,7 +642,11 @@ class BacktestDataLoader:
 
     def get_chain_for_date(self, date: str, underlying: str = "SPY") -> pd.DataFrame:
         """Extract the option chain snapshot for a specific trading date and underlying."""
-        chain_df = self._chain_dfs.get(underlying, self._chain_df)
+        # Look up this underlying's dedicated chain first
+        chain_df = self._chain_dfs.get(underlying)
+        # Only fall back to the default SPY chain if underlying IS SPY
+        if chain_df is None and underlying == "SPY":
+            chain_df = self._chain_df
         if chain_df is None or chain_df.empty:
             return pd.DataFrame()
 

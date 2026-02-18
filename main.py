@@ -171,6 +171,23 @@ class LiveTradingBot:
         self._last_intraday = None
         self._last_eod = None
 
+        # --- ML Components (graceful degradation) ---
+        self._entry_classifier = None
+        self._feature_extractor = None
+        self._ohlcv_cache = {}          # {ticker: DataFrame} for feature computation
+        self._feature_cache_date = None
+        self._regime_history_list = []  # [(date, regime, confidence)]
+        self._load_ml_components()
+
+        # --- Dynamic Universe (B3 Score scanner) ---
+        self._universe_manager = None
+        self._dynamic_router = None
+        self._sector_rotation = None
+        self._broad_metadata = None
+        self._dynamic_candidates = []   # Daily top-ranked dynamic tickers
+        self._dynamic_scan_date = None  # Prevent re-scanning intraday
+        self._load_dynamic_universe()
+
         if self.degraded_providers:
             logger.warning(f"Operating in DEGRADED mode. Unavailable: {self.degraded_providers}")
 
@@ -205,6 +222,75 @@ class LiveTradingBot:
             except Exception as e:
                 logger.warning(f"Database unavailable: {e}")
         return self.db
+
+    def _load_ml_components(self) -> None:
+        """Load ML entry classifier and feature extractor (graceful degradation)."""
+        try:
+            from src.ml.entry_classifier import EntryClassifier
+            from src.ml.feature_extractor import EntryFeatureExtractor
+
+            clf = EntryClassifier()
+            clf.load()
+            self._entry_classifier = clf
+            self._feature_extractor = EntryFeatureExtractor()
+            logger.info("ML entry classifier loaded successfully")
+        except Exception as e:
+            logger.warning(f"ML entry classifier unavailable: {e}")
+            self._entry_classifier = None
+            self._feature_extractor = None
+            self.degraded_providers.append("ML_CLASSIFIER")
+
+    def _load_dynamic_universe(self) -> None:
+        """Load dynamic universe scanner components (graceful degradation)."""
+        try:
+            import yaml
+            from src.universe.universe_manager import UniverseManager
+            from src.universe.dynamic_strategy_router import DynamicStrategyRouter
+            from src.universe.sector_rotation import SectorRotationEngine
+            import pandas as pd
+
+            # Load configs
+            universe_config = {}
+            b3_config = {}
+            cfg_dir = "config"
+            ucfg_path = f"{cfg_dir}/universe_config.yaml"
+            bcfg_path = f"{cfg_dir}/b3_config.yaml"
+
+            if os.path.exists(ucfg_path):
+                with open(ucfg_path, "r") as f:
+                    universe_config = yaml.safe_load(f) or {}
+            if os.path.exists(bcfg_path):
+                with open(bcfg_path, "r") as f:
+                    b3_config = yaml.safe_load(f) or {}
+                # Merge B3 config into universe_config for UniverseManager
+                universe_config.update(b3_config)
+
+            self._universe_config = universe_config
+            self._b3_config = b3_config
+
+            # Load metadata
+            meta_path = universe_config.get("metadata_path", "data/broad_universe_metadata.csv")
+            if os.path.exists(meta_path):
+                self._broad_metadata = pd.read_csv(meta_path)
+                logger.info(f"Universe metadata: {len(self._broad_metadata)} tickers")
+            else:
+                logger.warning(f"Universe metadata not found: {meta_path}")
+                return
+
+            # Initialize components
+            self._universe_manager = UniverseManager(universe_config)
+
+            router_cfg = b3_config.get("b3_scanner", {}).get("dynamic_router", {})
+            self._dynamic_router = DynamicStrategyRouter(router_cfg)
+
+            sr_cfg = b3_config.get("b3_scanner", {}).get("sector_rotation", {})
+            self._sector_rotation = SectorRotationEngine({"sector_rotation": sr_cfg})
+
+            logger.info("Dynamic universe scanner initialized")
+        except Exception as e:
+            logger.warning(f"Dynamic universe unavailable: {e}")
+            self._universe_manager = None
+            self.degraded_providers.append("DYNAMIC_UNIVERSE")
 
     def _load_model(self) -> None:
         """Load or train the HMM regime model."""
@@ -396,9 +482,376 @@ class LiveTradingBot:
         # 7. Circuit breaker checks
         self.circuit_breakers.check_vix_breaker(self.current_vix)
 
+        # 8. Refresh OHLCV cache for ML features (once per day)
+        self._refresh_ohlcv_cache()
+
+        # 9. Track regime history for ML features
+        if self.regime:
+            date_str = datetime.now(ET).strftime("%Y-%m-%d")
+            conf = self.regime_metadata.get("confidence", 0)
+            self._regime_history_list.append((date_str, self.regime, conf))
+            self._regime_history_list = self._regime_history_list[-60:]
+
+        # 10. Weekly ML model retrain check (Mondays)
+        self._check_ml_retrain()
+
+        # 11. Dynamic universe scan (B3 Score candidates)
+        self._scan_dynamic_universe()
+
         logger.info("=" * 50)
         logger.info("  MORNING ROUTINE COMPLETE")
         logger.info("=" * 50)
+
+    # ═══════════════════════════════════════════════════════════
+    # ML SUPPORT
+    # ═══════════════════════════════════════════════════════════
+
+    _OHLCV_TICKERS = [
+        "SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "META", "GOOGL",
+        "XLK", "XLV", "XLF", "XLY", "XLC", "XLI", "XLP", "XLE",
+    ]
+
+    def _refresh_ohlcv_cache(self) -> None:
+        """Fetch 1yr daily OHLCV for core + broad universe tickers (once per day)."""
+        today = datetime.now(ET).strftime("%Y-%m-%d")
+        if self._feature_cache_date == today:
+            return
+
+        # Core tickers (always needed for ML features + sector ETFs)
+        for ticker in self._OHLCV_TICKERS:
+            try:
+                t = yf.Ticker(ticker)
+                hist = t.history(period="1y")
+                if not hist.empty:
+                    hist.columns = [c.lower() for c in hist.columns]
+                    self._ohlcv_cache[ticker] = hist
+            except Exception as e:
+                logger.debug(f"OHLCV cache failed for {ticker}: {e}")
+
+        # Broad universe tickers (for dynamic B3 scanning)
+        if self._universe_manager is not None and self._broad_metadata is not None:
+            broad_tickers = [
+                t for t in self._broad_metadata["ticker"].tolist()
+                if t not in self._ohlcv_cache
+            ]
+            loaded = 0
+            for ticker in broad_tickers:
+                try:
+                    t = yf.Ticker(ticker)
+                    hist = t.history(period="1y")
+                    if not hist.empty:
+                        hist.columns = [c.lower() for c in hist.columns]
+                        self._ohlcv_cache[ticker] = hist
+                        loaded += 1
+                except Exception as e:
+                    logger.debug(f"Broad OHLCV failed for {ticker}: {e}")
+            if broad_tickers:
+                logger.info(f"Broad universe OHLCV: {loaded}/{len(broad_tickers)} loaded")
+
+        self._feature_cache_date = today
+        logger.info(f"OHLCV cache refreshed: {len(self._ohlcv_cache)} tickers")
+
+    def _compute_ml_features(
+        self, strategy_name: str, ticker: str, price: float, micro: dict, sector_rank: int
+    ) -> dict:
+        """Compute ML features for a candidate entry. Returns empty dict if insufficient data."""
+        if self._feature_extractor is None:
+            return {}
+
+        ohlcv = self._ohlcv_cache.get(ticker)
+        if ohlcv is None or len(ohlcv) < 50:
+            return {}
+
+        try:
+            squeeze_signal = self.squeeze.get_signal(ohlcv)
+            adx_signal = self.adx_vol.get_signal(ohlcv)
+
+            return self._feature_extractor.compute_features(
+                strategy_name=strategy_name,
+                underlying=ticker,
+                underlying_price=price,
+                date=datetime.now(ET).strftime("%Y-%m-%d"),
+                regime=self.regime or "Sideways",
+                confidence=self.regime_metadata.get("confidence", 0),
+                squeeze_signal=squeeze_signal,
+                adx_signal=adx_signal,
+                micro_signals=micro,
+                sector_rank=sector_rank,
+                vix=self.current_vix,
+                ohlcv=ohlcv,
+                portfolio_equity=self._get_portfolio_value(),
+                open_positions=list(self.position_tracker.open_positions),
+                regime_history=self._regime_history_list,
+            )
+        except Exception as e:
+            logger.debug(f"ML feature computation failed for {strategy_name}/{ticker}: {e}")
+            return {}
+
+    def _check_ml_retrain(self) -> None:
+        """Weekly check (Mondays) if ML model needs retraining."""
+        now = datetime.now(ET)
+        if now.weekday() != 0:  # Only Mondays
+            return
+
+        model_path = "models/entry_classifier.pkl"
+        if not os.path.exists(model_path):
+            return
+
+        import subprocess
+
+        age_days = (time.time() - os.path.getmtime(model_path)) / 86400
+        if age_days < 30:
+            return
+
+        logger.info(f"ML model is {age_days:.0f} days old — triggering retrain")
+        try:
+            result = subprocess.run(
+                [sys.executable, "scripts/train_entry_classifier.py"],
+                timeout=600,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                logger.info("ML model retrained successfully — reloading")
+                self._load_ml_components()
+                self.notifications.send_alert("ML model retrained successfully", level="INFO")
+            else:
+                logger.warning(f"ML retrain failed: {result.stderr[:200]}")
+        except subprocess.TimeoutExpired:
+            logger.warning("ML retrain timed out (600s)")
+        except FileNotFoundError:
+            logger.debug("ML retrain script not found — skipping")
+
+    # ═══════════════════════════════════════════════════════════
+    # DYNAMIC UNIVERSE
+    # ═══════════════════════════════════════════════════════════
+
+    def _scan_dynamic_universe(self) -> None:
+        """Daily B3 scan: discover and rank dynamic ticker candidates."""
+        if self._universe_manager is None:
+            return
+
+        today = datetime.now(ET).strftime("%Y-%m-%d")
+        if self._dynamic_scan_date == today:
+            return
+
+        # Check regime — only scan in allowed regimes
+        allowed_regimes = self._b3_config.get("b3_scanner", {}).get(
+            "allowed_regimes", ["Bull", "Bull_Volatile", "Recovery"]
+        )
+        if self.regime not in allowed_regimes:
+            self._dynamic_candidates = []
+            self._dynamic_scan_date = today
+            logger.info(f"Dynamic scan skipped: regime {self.regime} not in {allowed_regimes}")
+            return
+
+        try:
+            # Precompute B3 scores from OHLCV cache
+            self._universe_manager.precompute_b3(self._ohlcv_cache, self._broad_metadata)
+
+            # Scan universe
+            universe = self._universe_manager.scan_universe(
+                today, self._ohlcv_cache, self._broad_metadata
+            )
+
+            # Filter to dynamic-only candidates (exclude hardcoded)
+            candidates = [
+                scan for scan in universe.values()
+                if not scan.is_hardcoded
+            ]
+
+            # Sector rotation filter
+            if self._sector_rotation is not None:
+                sector_ohlcv = {
+                    etf: self._ohlcv_cache[etf]
+                    for etf in ["XLK", "XLV", "XLF", "XLY", "XLC", "XLI", "XLP", "XLE"]
+                    if etf in self._ohlcv_cache
+                }
+                spy_ohlcv = self._ohlcv_cache.get("SPY")
+                allowed_sectors = self._sector_rotation.get_allowed_sectors(
+                    today, sector_ohlcv, spy_ohlcv
+                )
+                if allowed_sectors:
+                    candidates = [c for c in candidates if c.sector in allowed_sectors]
+
+            # Rank by B3 score (descending)
+            candidates.sort(key=lambda s: abs(s.b3_score), reverse=True)
+
+            # Store top 20 for intraday evaluation
+            self._dynamic_candidates = candidates[:20]
+            self._dynamic_scan_date = today
+
+            logger.info(
+                f"Dynamic universe: {len(universe)} scanned, "
+                f"{len(candidates)} passed filters, "
+                f"top {len(self._dynamic_candidates)} queued"
+            )
+            if self._dynamic_candidates:
+                top5 = ", ".join(
+                    f"{c.ticker}(B3={c.b3_score})" for c in self._dynamic_candidates[:5]
+                )
+                logger.info(f"Top dynamic picks: {top5}")
+
+        except Exception as e:
+            logger.warning(f"Dynamic universe scan failed: {e}")
+            self._dynamic_candidates = []
+            self._dynamic_scan_date = today
+
+    def _evaluate_dynamic_entries(self) -> None:
+        """Evaluate dynamic universe candidates for entry (called from intraday loop)."""
+        if not self._dynamic_candidates or self._dynamic_router is None:
+            return
+        if not self.regime or self.circuit_breakers.is_halted:
+            return
+
+        dd_modifier = self.drawdown_monitor.get_position_size_modifier()
+        cb_modifier = self.circuit_breakers.get_position_size_modifier()
+        if dd_modifier == 0 or cb_modifier == 0:
+            return
+
+        # Dynamic position limits
+        b3_limits = self._b3_config.get("b3_scanner", {}).get("limits", {})
+        max_dynamic_positions = b3_limits.get("max_dynamic_positions", 12)
+        max_daily_dynamic = b3_limits.get("max_daily_new_dynamic", 8)
+        max_per_ticker = b3_limits.get("max_per_ticker", 2)
+
+        current_dynamic = sum(
+            1 for p in self.position_tracker.open_positions
+            if (p.metadata or {}).get("is_dynamic", False)
+        )
+        if current_dynamic >= max_dynamic_positions:
+            return
+
+        portfolio_value = self._get_portfolio_value()
+        current_drawdown = self.drawdown_monitor.current_drawdown
+        event_modifier = self.event_cal.get_event_position_modifier() if self.event_cal else 1.0
+        spy_micro = self.micro_signals.get("SPY", {})
+        dynamic_today = 0
+
+        for scan in self._dynamic_candidates:
+            if dynamic_today >= max_daily_dynamic:
+                break
+
+            ticker = scan.ticker
+
+            # Per-underlying position limit
+            und_pos = sum(
+                1 for p in self.position_tracker.open_positions
+                if p.underlying == ticker
+            )
+            if und_pos >= max_per_ticker:
+                continue
+
+            # Route to strategy
+            from src.universe.universe_manager import SqueezeState
+            iv_rank = scan.iv_rank if scan.iv_rank is not None else 50.0
+            strategy_name = self._dynamic_router.route(
+                b3_score=scan.b3_score,
+                iv_rank=iv_rank,
+                adx=scan.adx,
+                squeeze_fired=(scan.squeeze_state in (
+                    SqueezeState.FIRING_BULL, SqueezeState.FIRING_BEAR
+                )),
+                momentum=scan.momentum,
+            )
+            if strategy_name is None:
+                continue
+
+            # Get the strategy object from registry
+            from src.layer3_execution.strategy_selector import STRATEGY_REGISTRY
+            strategy_cls = STRATEGY_REGISTRY.get(strategy_name)
+            if strategy_cls is None:
+                continue
+            strategy = strategy_cls({})
+
+            # Deduplication
+            existing = self.position_tracker.get_positions_by_strategy(
+                strategy_name, ticker
+            )
+            if existing:
+                continue
+
+            # Fetch price
+            underlying_price = self._get_current_price(ticker)
+            if underlying_price <= 0:
+                continue
+
+            # Position sizing (75% discount for dynamic picks)
+            dynamic_discount = 0.75
+            stats = STRATEGY_STATS.get(
+                strategy_name,
+                {"win_rate": 0.50, "avg_win": 0.20, "avg_loss": 0.20},
+            )
+            sizing = self.position_sizer.calculate_position_size(
+                win_rate=stats["win_rate"],
+                avg_win=stats["avg_win"],
+                avg_loss=stats["avg_loss"],
+                portfolio_value=portfolio_value,
+                vix=self.current_vix,
+                bucket=strategy.bucket,
+                event_modifier=event_modifier * dd_modifier * cb_modifier * dynamic_discount,
+                current_drawdown=current_drawdown,
+            )
+            if sizing["position_size"] <= 0:
+                continue
+
+            # Portfolio heat check
+            current_exposure = sum(
+                abs(p.entry_price) for p in self.position_tracker.open_positions
+            )
+            heat = self.position_sizer.check_portfolio_heat(
+                current_exposure=current_exposure,
+                portfolio_value=portfolio_value,
+                new_position_size=sizing["position_size"],
+            )
+            if not heat["approved"]:
+                continue
+
+            # Generate orders
+            try:
+                chain = self.options_data.get_chain(ticker)
+                orders = strategy.generate_orders(
+                    underlying=ticker,
+                    chain=chain,
+                    underlying_price=underlying_price,
+                    capital=sizing["position_size"],
+                    regime=self.regime,
+                    microstructure=spy_micro,
+                )
+            except Exception as e:
+                logger.debug(f"Dynamic order gen failed for {ticker}: {e}")
+                continue
+
+            # Submit orders
+            for order in orders:
+                managed = self.order_manager.submit_order(order)
+                if managed.status == "simulated":
+                    pos = self.position_tracker.add_position(
+                        strategy_name=order.strategy_name,
+                        underlying=order.underlying,
+                        bucket=order.bucket,
+                        legs=order.legs,
+                        entry_price=order.limit_price or 0,
+                        dte=order.dte,
+                        max_profit=order.max_profit,
+                        max_loss=order.max_loss,
+                        profit_target_pct=order.profit_target_pct,
+                        stop_loss_pct=order.stop_loss_pct,
+                        regime=self.regime or "Unknown",
+                    )
+                    pos.metadata = pos.metadata or {}
+                    pos.metadata["is_dynamic"] = True
+                    pos.metadata["b3_score"] = scan.b3_score
+                    logger.info(
+                        f"Dynamic entry: {strategy_name}/{ticker} "
+                        f"B3={scan.b3_score} ADX={scan.adx:.0f} "
+                        f"@ ${order.limit_price or 0:.2f}"
+                    )
+                    dynamic_today += 1
+
+    # ═══════════════════════════════════════════════════════════
+    # DRAWDOWN ENFORCEMENT
+    # ═══════════════════════════════════════════════════════════
 
     def _enforce_drawdown_actions(self, dd_status: dict) -> None:
         """Actually close positions when drawdown breaker fires [M1]."""
@@ -438,6 +891,7 @@ class LiveTradingBot:
         self._check_exits()
         self._process_fills()
         self._check_entries()
+        self._evaluate_dynamic_entries()
         self._update_greeks()
 
     def _check_exits(self) -> None:
@@ -466,6 +920,34 @@ class LiveTradingBot:
                 # Remove from Greeks monitor [H3]
                 self.greeks_monitor.remove_position(pos.position_id)
 
+                # Database exit logging
+                db = self._get_db()
+                if db:
+                    try:
+                        pnl = (pos.current_value or 0) - pos.entry_price
+                        pnl_pct = pnl / abs(pos.entry_price) if pos.entry_price else 0
+                        db.log_trade({
+                            "position_id": pos.position_id,
+                            "strategy_name": pos.strategy_name,
+                            "underlying": pos.underlying,
+                            "bucket": pos.bucket,
+                            "regime": getattr(pos, "regime_at_entry", self.regime or "Unknown"),
+                            "entry_date": pos.entry_date,
+                            "entry_price": pos.entry_price,
+                            "max_profit": 0, "max_loss": 0,
+                            "dte_at_entry": 0,
+                            "legs": "[]", "microstructure": "{}",
+                            "timing_signal": "{}",
+                            "exit_date": datetime.now(ET),
+                            "exit_price": pos.current_value,
+                            "pnl": round(pnl, 2),
+                            "pnl_pct": round(pnl_pct, 4),
+                            "exit_reason": signal["reason"],
+                            "dte_at_exit": getattr(pos, "dte_remaining", None),
+                        })
+                    except Exception as e:
+                        logger.debug(f"DB exit log failed: {e}")
+
     def _process_fills(self) -> None:
         """Process order fills and create confirmed positions [C2]."""
         fills = self.order_manager.check_fills()
@@ -492,6 +974,32 @@ class LiveTradingBot:
                 )
                 # Wire up Greeks tracking [H3]
                 self._update_position_greeks(pos, order)
+
+                # Database trade logging
+                db = self._get_db()
+                if db:
+                    try:
+                        import json as _json
+                        db.log_trade({
+                            "position_id": pos.position_id,
+                            "strategy_name": order.strategy_name,
+                            "underlying": order.underlying,
+                            "bucket": order.bucket,
+                            "regime": self.regime or "Unknown",
+                            "entry_date": datetime.now(ET),
+                            "entry_price": fill.fill_price or order.limit_price or 0,
+                            "max_profit": order.max_profit,
+                            "max_loss": order.max_loss,
+                            "dte_at_entry": order.dte,
+                            "legs": _json.dumps(order.legs),
+                            "microstructure": _json.dumps({}),
+                            "timing_signal": _json.dumps({}),
+                            "exit_date": None, "exit_price": None,
+                            "pnl": None, "pnl_pct": None,
+                            "exit_reason": None, "dte_at_exit": None,
+                        })
+                    except Exception as e:
+                        logger.debug(f"DB trade log failed: {e}")
 
     def _update_position_greeks(self, pos, order) -> None:
         """Update Greeks monitor with new position data [H3]."""
@@ -571,6 +1079,24 @@ class LiveTradingBot:
 
                 if not approved:
                     continue
+
+                # 1b. ML additive gate (only blocks, never overrides rule-based)
+                if approved and self._entry_classifier is not None:
+                    ml_features = self._compute_ml_features(
+                        strategy.strategy_name, etf, underlying_price,
+                        spy_micro, sector.get("rank", 1),
+                    )
+                    if ml_features:
+                        ml_ok, ml_prob, ml_reason = self._entry_classifier.should_enter(
+                            ml_features, self.regime, self.current_vix,
+                            strategy_name=strategy.strategy_name,
+                        )
+                        if not ml_ok:
+                            logger.info(
+                                f"ML gate blocked {strategy.strategy_name}/{etf}: "
+                                f"{ml_reason} (p={ml_prob:.2f})"
+                            )
+                            continue
 
                 # 2. Position sizing with real strategy stats [N-H2]
                 stats = STRATEGY_STATS.get(
@@ -685,6 +1211,30 @@ class LiveTradingBot:
             f"P&L: ${summary['total_open_pnl']:+,.2f}, "
             f"Regime: {self.regime}"
         )
+
+        # Database daily performance snapshot
+        db = self._get_db()
+        if db:
+            try:
+                dd = self.drawdown_monitor.current_drawdown
+                db.log_daily_performance({
+                    "date": datetime.now(ET).strftime("%Y-%m-%d"),
+                    "portfolio_value": round(portfolio_value, 2),
+                    "daily_pnl": round(summary.get("total_open_pnl", 0), 2),
+                    "daily_pnl_pct": round(
+                        summary.get("total_open_pnl", 0) / portfolio_value, 4
+                    ) if portfolio_value > 0 else 0,
+                    "drawdown_pct": round(dd, 4),
+                    "peak_equity": round(self.drawdown_monitor.peak_equity, 2),
+                    "regime": self.regime or "Unknown",
+                    "open_positions": summary.get("open_count", 0),
+                    "trades_opened": 0,
+                    "trades_closed": 0,
+                    "win_rate": 0,
+                    "vix": round(self.current_vix, 2),
+                })
+            except Exception as e:
+                logger.debug(f"DB daily performance log failed: {e}")
 
         logger.info("END OF DAY COMPLETE")
 

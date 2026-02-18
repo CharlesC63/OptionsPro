@@ -100,8 +100,8 @@ class BaseStrategy(ABC):
             return False, f"Timing rejected: {timing.get('reason', 'unknown')}"
 
         # Layer 2: Sector rank check
-        if sector_rank > 5:
-            return False, f"Sector rank {sector_rank} too low (>5)"
+        if sector_rank > 7:
+            return False, f"Sector rank {sector_rank} too low (>7)"
 
         # Event calendar check
         if event_calendar.get("is_high_impact", False):

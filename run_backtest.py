@@ -9,6 +9,8 @@ Usage:
     python run_backtest.py --mode ml                          # ML ranker overlay on hardcoded
     python run_backtest.py --ml-mode collect                  # Log ML features for training
     python run_backtest.py --ml-mode predict                  # Use trained ML classifier
+    python run_backtest.py --ablation                         # Run 4-variant ablation suite
+    python run_backtest.py --stress-test                      # Run regime stress periods
 """
 
 import argparse
@@ -39,6 +41,8 @@ def main():
     parser.add_argument("--ml-mode", default="off", choices=["off", "collect", "predict"],
                         help="ML mode: off (rule-based), collect (log features), predict (ML gates)")
     parser.add_argument("--download-only", action="store_true", help="Only download/cache data")
+    parser.add_argument("--ablation", action="store_true", help="Run ablation suite (4 variants)")
+    parser.add_argument("--stress-test", action="store_true", help="Run regime stress test periods")
     parser.add_argument("--output", default="results/backtest_results.json", help="Output file path")
     parser.add_argument("--label", default="", help="Label for this run (appended to timestamped filename)")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
@@ -59,6 +63,28 @@ def main():
         loader = BacktestDataLoader()
         loader.load_all(args.start, args.end)
         logger.info("Data download complete. Cached to data/cache/backtest/")
+        return
+
+    # Ablation suite and/or stress test mode
+    if args.ablation or args.stress_test:
+        from src.backtesting.ablation_runner import AblationRunner
+
+        runner = AblationRunner(initial_capital=args.capital)
+
+        if args.ablation:
+            logger.info(f"Running ablation suite: {args.start} → {args.end}")
+            ablation_results = runner.run_suite(start=args.start, end=args.end)
+            print(runner.compare(ablation_results))
+            path = runner.save_results(ablation_results, prefix="ablation")
+            logger.info(f"Ablation results saved to {path}")
+
+        if args.stress_test:
+            logger.info("Running stress test suite across regime periods")
+            stress_results = runner.run_stress_tests()
+            print(runner.compare(stress_results))
+            path = runner.save_results(stress_results, prefix="stress")
+            logger.info(f"Stress test results saved to {path}")
+
         return
 
     # Walk-forward robustness mode

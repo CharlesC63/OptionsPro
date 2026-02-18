@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class NotificationManager:
-    """Manages alert notifications via SMS (Twilio) and AWS SNS."""
+    """Manages alert notifications via SMS (Twilio), AWS SNS, and Slack."""
 
     def __init__(self):
         self._twilio_client = None
@@ -24,8 +24,11 @@ class NotificationManager:
         self.twilio_from = os.getenv("TWILIO_FROM_NUMBER")
         self.twilio_to = os.getenv("TWILIO_TO_NUMBER")
         self.sns_topic_arn = os.getenv("SNS_TOPIC_ARN")
+        self.slack_webhook = os.getenv("SLACK_WEBHOOK_URL")
         self._enabled = bool(
-            os.getenv("TWILIO_ACCOUNT_SID") or os.getenv("SNS_TOPIC_ARN")
+            os.getenv("TWILIO_ACCOUNT_SID")
+            or os.getenv("SNS_TOPIC_ARN")
+            or self.slack_webhook
         )
 
     def _get_twilio(self):
@@ -51,6 +54,7 @@ class NotificationManager:
         level: str = "INFO",
         via_sms: bool = True,
         via_sns: bool = True,
+        via_slack: bool = True,
     ) -> bool:
         """
         Send an alert notification.
@@ -60,6 +64,7 @@ class NotificationManager:
             level: INFO, WARNING, CRITICAL
             via_sms: Send via Twilio SMS
             via_sns: Send via AWS SNS
+            via_slack: Send via Slack webhook
 
         Returns:
             True if at least one delivery succeeded
@@ -77,6 +82,9 @@ class NotificationManager:
 
         if via_sns:
             success = self._send_sns(full_message, level) or success
+
+        if via_slack:
+            success = self._send_slack(full_message, level) or success
 
         return success
 
@@ -114,6 +122,34 @@ class NotificationManager:
             return True
         except Exception as e:
             logger.error(f"SNS failed: {e}")
+            return False
+
+    def _send_slack(self, message: str, level: str) -> bool:
+        """Send to Slack via incoming webhook."""
+        if not self.slack_webhook:
+            return False
+
+        color_map = {"INFO": "#36a64f", "WARNING": "#ff9900", "CRITICAL": "#ff0000"}
+        color = color_map.get(level, "#439FE0")
+
+        try:
+            import requests
+            payload = {
+                "attachments": [{
+                    "color": color,
+                    "text": message,
+                    "footer": "OptionsPro Trading Bot",
+                }]
+            }
+            resp = requests.post(self.slack_webhook, json=payload, timeout=10)
+            if resp.status_code == 200:
+                logger.info(f"Slack sent: {message[:80]}...")
+                return True
+            else:
+                logger.warning(f"Slack webhook returned {resp.status_code}")
+                return False
+        except Exception as e:
+            logger.error(f"Slack failed: {e}")
             return False
 
     # --- Convenience methods ---

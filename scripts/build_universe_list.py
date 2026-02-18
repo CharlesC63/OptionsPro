@@ -5,10 +5,16 @@ Downloads ticker metadata (sector, market cap, avg options volume) for
 liquid US equities using yfinance. Outputs a CSV used by the dynamic
 universe scanner during backtesting.
 
+Ticker sources (combined, deduplicated):
+  1. S&P 500 constituents from Wikipedia (programmatic)
+  2. S&P 400 Mid-Cap constituents from Wikipedia (programmatic)
+  3. Static list of popular optionable names (fallback + additions)
+
 Usage:
     python scripts/build_universe_list.py
     python scripts/build_universe_list.py --output data/broad_universe_metadata.csv
     python scripts/build_universe_list.py --min-cap 5e9 --max-tickers 500
+    python scripts/build_universe_list.py --static-only   # Skip Wikipedia fetch
 """
 
 import argparse
@@ -134,6 +140,94 @@ SP500_CORE = [
     "XLE", "IBIT", "MSTR", "GDXJ", "FXI", "USO", "XOP",
 ]
 
+# Additional popular optionable mid/large-caps not in the static list
+ADDITIONAL_OPTIONS_NAMES = [
+    # ── High options volume retail/meme names ──
+    "MARA", "RIOT", "CLSK", "BITF", "HUT",  # crypto miners
+    "SOFI", "UPST", "LC", "NU",  # fintech
+    "CELH", "CAVA", "TXRH", "EAT", "DPZ", "YUM", "QSR",  # restaurants
+    "AI", "BBAI", "BIGC", "ASAN",  # AI/SaaS
+    "VST", "CEG", "TLN", "NRG", "OGE",  # power/AI datacenter
+    "WOLF", "ACHR", "JOBY", "LILM",  # EV/air mobility
+    "TGTX", "SAVA", "IREN",  # biotech/crypto
+    "LI", "NIO", "XPEV",  # China EV
+    "WBA", "DLTR", "DG", "FIVE",  # retail
+    "CPNG", "MELI", "GLOB",  # international e-commerce
+    "ZIM", "MATX", "DAL", "UAL", "AAL", "LUV", "ALK", "JBLU",  # transport
+    "CLX", "CHD", "EL", "KVUE",  # consumer staples
+    "TEVA", "VTRS", "OGN",  # pharma
+    "LSCC", "CRUS", "SLAB", "RMBS", "FORM",  # semis
+    "RNG", "FIVN", "NICE", "TNET",  # comms tech
+    "CHTR", "LBRDK", "FOX", "FOXA", "NWSA",  # media
+    "SNA", "SWK", "ALLE", "AOS", "RRX",  # industrials
+    "FMC", "IFF", "CTVA", "CF", "MOS", "NTR",  # ag/chemicals
+    "CBOE", "IBKR", "LPLA", "SEIC", "VIRT",  # financial infra
+    "DVA", "THC", "AMED", "ACHC", "ENSG",  # healthcare services
+    "GLPI", "STAG", "NNN", "SUI", "ELS",  # REITs
+    "WFRD", "CHX", "NOV", "HP",  # oilfield services
+    "BRO", "ERIE", "RLI", "AFG",  # specialty insurance
+    "EXPE", "TRIP", "ABNB",  # travel
+    "GDOT", "PAYO", "PSFE",  # payments
+    "IONQ", "QBTS", "RGTI",  # quantum computing
+    "LUNR", "RKLB", "RDW", "ASTS",  # space
+    "OSCR", "CLVR", "HIMS", "DOCS",  # health tech
+    "CRDO", "CAMT", "PLAB", "ACLS",  # semiconductor equipment
+    "BOOT", "SKX", "ONON", "CROX",  # footwear/apparel
+    "DKNG", "FLUT", "RSI",  # gambling
+    "CCJ", "LEU", "UEC", "NXE",  # uranium
+    "FSLR", "ARRY", "NOVA",  # solar
+    "BLD", "BLDR", "MHO", "TMHC",  # homebuilders
+]
+
+
+def _read_html_with_headers(url: str) -> list:
+    """Read HTML tables from URL with proper headers to avoid 403."""
+    import io
+    try:
+        import requests
+        resp = requests.get(url, headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+        }, timeout=15)
+        resp.raise_for_status()
+        return pd.read_html(io.StringIO(resp.text))
+    except ImportError:
+        import urllib.request
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+        })
+        with urllib.request.urlopen(req) as resp:
+            html = resp.read().decode("utf-8")
+        return pd.read_html(io.StringIO(html))
+
+
+def fetch_sp500_tickers() -> list:
+    """Fetch S&P 500 constituents from Wikipedia."""
+    try:
+        url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+        tables = _read_html_with_headers(url)
+        df = tables[0]
+        tickers = df["Symbol"].str.replace(".", "-", regex=False).tolist()
+        logger.info(f"Fetched {len(tickers)} S&P 500 tickers from Wikipedia")
+        return tickers
+    except Exception as e:
+        logger.warning(f"Failed to fetch S&P 500 from Wikipedia: {e}")
+        return []
+
+
+def fetch_sp400_tickers() -> list:
+    """Fetch S&P 400 Mid-Cap constituents from Wikipedia."""
+    try:
+        url = "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"
+        tables = _read_html_with_headers(url)
+        df = tables[0]
+        col = "Symbol" if "Symbol" in df.columns else "Ticker symbol"
+        tickers = df[col].str.replace(".", "-", regex=False).tolist()
+        logger.info(f"Fetched {len(tickers)} S&P 400 Mid-Cap tickers from Wikipedia")
+        return tickers
+    except Exception as e:
+        logger.warning(f"Failed to fetch S&P 400 from Wikipedia: {e}")
+        return []
+
 
 def deduplicate(tickers: list) -> list:
     """Remove duplicates while preserving order."""
@@ -204,10 +298,23 @@ def main():
         "--max-tickers", type=int, default=0,
         help="Max tickers to include (0 = all that pass filters)",
     )
+    parser.add_argument(
+        "--static-only", action="store_true",
+        help="Skip Wikipedia fetch, use only the static SP500_CORE list",
+    )
     args = parser.parse_args()
 
-    tickers = deduplicate(SP500_CORE)
-    logger.info(f"Scanning {len(tickers)} candidate tickers...")
+    # Build combined ticker list: Wikipedia S&P 500 + S&P 400 + static + additions
+    all_tickers = list(SP500_CORE)
+    all_tickers.extend(ADDITIONAL_OPTIONS_NAMES)
+
+    if not args.static_only:
+        sp500 = fetch_sp500_tickers()
+        sp400 = fetch_sp400_tickers()
+        all_tickers = sp500 + sp400 + all_tickers
+
+    tickers = deduplicate(all_tickers)
+    logger.info(f"Scanning {len(tickers)} candidate tickers (after dedup)...")
 
     df = fetch_metadata(tickers, min_cap=args.min_cap)
 

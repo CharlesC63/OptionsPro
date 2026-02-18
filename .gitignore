@@ -37,11 +37,16 @@ env/
 # Jupyter
 .ipynb_checkpoints/
 
-# Data & Cache
-data/cache/*.parquet
-data/spotgamma/*.csv
+# Data & Cache (1.7GB+ of cached parquet/CSV)
+data/cache/
+data/spotgamma/
+data/models/
+*.parquet
 *.h5
 *.hdf5
+
+# Results (large backtest output)
+results/
 
 # Models (large binary files)
 models/*.pkl
@@ -67,3 +72,6 @@ terraform/.terraform.lock.hcl
 # Temporary
 *.tmp
 *.bak
+
+# Research docs / PDFs
+strategy.pdf

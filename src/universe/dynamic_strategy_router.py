@@ -1,78 +1,198 @@
 """
-Dynamic Strategy Router — Feature-to-Strategy Routing for Dynamic Tickers
+Dynamic Strategy Router — Regime-Adaptive Multi-Strategy Routing for Dynamic Tickers
 
-Routes discovered tickers to simple directional strategies based on:
-  - B3 Score direction (bull/bear)
-  - IV rank (high/low → credit vs debit)
-  - ADX strength (strong trend → naked options, moderate → spreads)
+Routes discovered tickers to regime-appropriate strategies:
+  BULL/BULL_VOLATILE/RECOVERY:
+    - leaps_momentum: strong bull trend + low IV (the profit engine)
+    - bull_call_spreads: moderate bull trend (defined-risk debit)
+    - bull_put_spreads: bull + high IV (credit strategy benefits from elevated IV)
+    - long_calls: very high conviction directional + squeeze fire
 
-Replaces the static dynamic_allowed_strategies list and the old
-B3-tiered squeeze_strategy_router.
+  BEAR/BEAR_MILD:
+    - bear_put_spreads: strong bear trend + low IV
+    - long_puts: very high conviction bearish
+    - protective_puts: hedging in full Bear regime
+    - vix_call_spreads: volatility spike plays when VIX elevated
+
+  SIDEWAYS:
+    - iron_condors: range-bound + elevated IV (premium selling)
+    - short_premium: low ADX + high IV (theta decay)
+    - atm_straddles: cheap IV + squeeze building (volatility expansion)
 """
 
 import logging
-from typing import Optional
+from typing import List
 
 logger = logging.getLogger(__name__)
 
+# Regime groupings
+_BULL_REGIMES = {"Bull", "Bull_Volatile", "Recovery"}
+_BEAR_REGIMES = {"Bear", "Bear_Mild"}
+_SIDEWAYS_REGIMES = {"Sideways", "Volatile"}
+
 
 class DynamicStrategyRouter:
-    """Routes dynamic tickers to simple directional strategies based on features."""
+    """Routes dynamic tickers to regime-appropriate strategies."""
 
     def __init__(self, config: dict = None):
         cfg = config or {}
-        self.iv_threshold = cfg.get("iv_threshold", 40)
-        self.b3_threshold = cfg.get("b3_threshold", 6)
-        self.strong_adx = cfg.get("strong_adx", 25)
+        # Bull thresholds
+        self.bull_b3_min = cfg.get("bull_b3_min", 6)
+        self.bull_strong_adx = cfg.get("bull_strong_adx", 25)
+        self.bull_moderate_adx = cfg.get("bull_moderate_adx", 15)
+        self.bull_credit_b3 = cfg.get("bull_credit_b3", 8)
+        self.bull_high_conviction_b3 = cfg.get("bull_high_conviction_b3", 10)
 
-        # Configurable strategy mapping
-        self.bull_low_iv_strong = cfg.get("bull_low_iv_strong", "long_calls")
-        self.bull_low_iv_moderate = cfg.get("bull_low_iv_moderate", "bull_call_spreads")
-        self.bull_high_iv = cfg.get("bull_high_iv", "bull_put_spreads")
-        self.bear_low_iv_strong = cfg.get("bear_low_iv_strong", "long_puts")
-        self.bear_low_iv_moderate = cfg.get("bear_low_iv_moderate", "bear_put_spreads")
-        self.bear_high_iv = cfg.get("bear_high_iv", "bear_call_spreads")
+        # Bear thresholds
+        self.bear_b3_max = cfg.get("bear_b3_max", -8)
+        self.bear_strong_b3 = cfg.get("bear_strong_b3", -10)
+        self.bear_min_adx = cfg.get("bear_min_adx", 20)
+        self.bear_hedge_b3 = cfg.get("bear_hedge_b3", -6)
+
+        # Sideways thresholds
+        self.sideways_max_adx = cfg.get("sideways_max_adx", 22)
+        self.premium_max_adx = cfg.get("premium_max_adx", 20)
+
+        # IV thresholds by strategy direction
+        self.debit_iv_max = cfg.get("debit_iv_max", 60)
+        self.credit_iv_min = cfg.get("credit_iv_min", 35)
+        self.premium_iv_min = cfg.get("premium_iv_min", 50)
+        self.vol_buy_iv_max = cfg.get("vol_buy_iv_max", 55)
+        self.leaps_iv_max = cfg.get("leaps_iv_max", 50)
+
+        # VIX threshold for VIX call spreads
+        self.vix_calls_min_vix = cfg.get("vix_calls_min_vix", 25)
 
     def route(
         self,
         b3_score: int,
         iv_rank: float,
         adx: float,
+        regime: str,
         squeeze_fired: bool = False,
         momentum: float = 0.0,
-    ) -> Optional[str]:
+        vix: float = None,
+    ) -> List[str]:
         """
-        Route a dynamic ticker to the optimal simple directional strategy.
+        Route a dynamic ticker to one or more regime-appropriate strategies.
 
-        Args:
-            b3_score: B3 Score (-15 to +15)
-            iv_rank: IV rank percentile (0-100)
-            adx: ADX trend strength (0-100)
-            squeeze_fired: Whether squeeze just fired
-            momentum: MACD histogram value
-
-        Returns:
-            Strategy name or None if no clear setup.
+        Returns list of strategy names (may be empty if no clear setup).
         """
-        is_bull = b3_score >= self.b3_threshold
-        is_bear = b3_score <= -self.b3_threshold
-        high_iv = iv_rank >= self.iv_threshold
-        strong_trend = adx >= self.strong_adx
+        strategies = []
 
-        if is_bull:
-            if not high_iv:
-                if strong_trend:
-                    return self.bull_low_iv_strong      # long_calls
-                return self.bull_low_iv_moderate         # bull_call_spreads
-            else:
-                return self.bull_high_iv                 # bull_put_spreads
+        if regime in _BULL_REGIMES:
+            strategies = self._route_bull(
+                b3_score, iv_rank, adx, squeeze_fired, momentum
+            )
+        elif regime in _BEAR_REGIMES:
+            strategies = self._route_bear(
+                b3_score, iv_rank, adx, regime, momentum, vix
+            )
+        elif regime in _SIDEWAYS_REGIMES:
+            strategies = self._route_sideways(
+                b3_score, iv_rank, adx, squeeze_fired
+            )
 
-        if is_bear:
-            if not high_iv:
-                if strong_trend:
-                    return self.bear_low_iv_strong       # long_puts
-                return self.bear_low_iv_moderate          # bear_put_spreads
-            else:
-                return self.bear_high_iv                  # bear_call_spreads
+        if strategies:
+            logger.debug(
+                f"Dynamic route: B3={b3_score}, IV={iv_rank:.0f}, ADX={adx:.1f}, "
+                f"regime={regime} → {strategies}"
+            )
+        return strategies
 
-        return None  # |B3| < threshold — no clear directional signal
+    def _route_bull(
+        self, b3_score, iv_rank, adx, squeeze_fired, momentum
+    ) -> List[str]:
+        """Bull/Bull_Volatile/Recovery routing."""
+        strategies = []
+        is_bull = b3_score >= self.bull_b3_min
+
+        if not is_bull:
+            return []
+
+        # Counter-momentum filter: reject if momentum strongly contradicts
+        if momentum < -1.5:
+            return []
+
+        # LEAPS Momentum: strong trend + reasonable IV
+        if adx >= self.bull_strong_adx and iv_rank < self.leaps_iv_max:
+            # Squeeze firing boosts conviction
+            if squeeze_fired and momentum > 0:
+                strategies.append("leaps_momentum")
+            elif adx >= self.bull_strong_adx:
+                strategies.append("leaps_momentum")
+
+        # Bull Call Spreads: moderate trend + reasonable IV
+        if adx >= self.bull_moderate_adx and iv_rank < self.debit_iv_max:
+            strategies.append("bull_call_spreads")
+
+        # Bull Put Spreads (credit): bull + HIGH IV (benefits from elevated premium)
+        if b3_score >= self.bull_credit_b3 and iv_rank >= self.credit_iv_min:
+            strategies.append("bull_put_spreads")
+
+        # Long Calls: very high conviction + squeeze firing
+        if (
+            b3_score >= self.bull_high_conviction_b3
+            and adx >= self.bull_strong_adx
+            and squeeze_fired
+            and momentum > 0
+            and iv_rank < self.debit_iv_max
+        ):
+            strategies.append("long_calls")
+
+        return strategies
+
+    def _route_bear(
+        self, b3_score, iv_rank, adx, regime, momentum, vix
+    ) -> List[str]:
+        """Bear/Bear_Mild routing."""
+        strategies = []
+        is_bear = b3_score <= self.bear_b3_max
+
+        # Bear Put Spreads: strong bear + reasonable IV
+        if is_bear and adx >= self.bear_min_adx and iv_rank < self.debit_iv_max:
+            strategies.append("bear_put_spreads")
+
+        # Long Puts: very high conviction bearish
+        if (
+            b3_score <= self.bear_strong_b3
+            and adx >= self.bull_strong_adx
+            and iv_rank < self.debit_iv_max
+            and momentum < 0
+        ):
+            strategies.append("long_puts")
+
+        # Protective Puts: hedging in full Bear regime
+        if b3_score <= self.bear_hedge_b3 and regime == "Bear":
+            strategies.append("protective_puts")
+
+        # VIX Call Spreads: elevated VIX in Bear regime
+        if (
+            b3_score <= self.bear_hedge_b3
+            and regime == "Bear"
+            and vix is not None
+            and vix >= self.vix_calls_min_vix
+        ):
+            strategies.append("vix_call_spreads")
+
+        return strategies
+
+    def _route_sideways(
+        self, b3_score, iv_rank, adx, squeeze_fired
+    ) -> List[str]:
+        """Sideways/Volatile routing — premium selling + vol expansion."""
+        strategies = []
+
+        # Iron Condors: range-bound + elevated IV
+        if adx < self.sideways_max_adx and iv_rank >= self.credit_iv_min:
+            strategies.append("iron_condors")
+
+        # Short Premium: low trend + high IV
+        if adx < self.premium_max_adx and iv_rank >= self.premium_iv_min:
+            strategies.append("short_premium")
+
+        # ATM Straddles: cheap IV + squeeze building → expect vol expansion
+        if iv_rank < self.vol_buy_iv_max and squeeze_fired:
+            strategies.append("atm_straddles")
+
+        return strategies

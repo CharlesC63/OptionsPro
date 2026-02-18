@@ -60,9 +60,9 @@ timing_orchestrator:
     atm_straddles:
       prefer_squeeze: true
       squeeze_levels: ['mid', 'high']
-      max_adx: 30          # v3.4: relaxed from 25 to allow more entries
-      require_iv_rank_below: 50  # v3.4: relaxed from 45
-      min_confidence: 0.55  # v3.4: relaxed from 0.60
+      max_adx: 30          # v3.4: relaxed from 25
+      require_iv_rank_below: 55  # v7: relaxed from 50 (more vol-buying entries)
+      min_confidence: 0.50  # v7: relaxed from 0.55
 
     gamma_scalping:
       max_adx: 25
@@ -72,7 +72,7 @@ timing_orchestrator:
     vix_call_spreads:
       min_vix: 20
       prefer_squeeze_fire: true
-      min_confidence: 0.65
+      min_confidence: 0.50     # v7: relaxed from 0.65 (was 100% rejection)
 
     diagonals:
       prefer_squeeze_fire: true
@@ -83,7 +83,7 @@ timing_orchestrator:
       min_adx: 20
       require_flow_alignment: true
       prefer_squeeze_fire: true
-      min_confidence: 0.70
+      min_confidence: 0.55     # v7: relaxed from 0.70 (too strict)
 
     # New strategies — basic timing rules
     risk_reversals:
@@ -92,9 +92,9 @@ timing_orchestrator:
       min_confidence: 0.55
 
     short_premium:
-      max_adx: 20
-      require_iv_rank_above: 50
-      min_confidence: 0.60
+      max_adx: 25              # v7: relaxed from 20 (was contradictory with IV min)
+      require_iv_rank_above: 40 # v7: relaxed from 50 (more entries)
+      min_confidence: 0.55     # v7: relaxed from 0.60
 
     wide_iron_condors:
       require_squeeze: true
@@ -108,6 +108,25 @@ timing_orchestrator:
     bear_put_diagonals:
       prefer_squeeze_fire: true
       min_adx: 15
+      min_confidence: 0.55
+
+    # v7: New strategies for dynamic routing
+    long_calls:
+      prefer_squeeze_fire: true
+      min_adx: 20
+      require_flow_alignment: true
+      min_confidence: 0.55
+
+    long_puts:
+      prefer_squeeze_fire: true
+      min_adx: 20
+      require_flow_alignment: true
+      min_confidence: 0.55
+
+    bear_call_spreads:
+      prefer_squeeze_fire: true
+      min_adx: 15
+      require_flow_alignment: true
       min_confidence: 0.55
 
 features:

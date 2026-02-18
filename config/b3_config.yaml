@@ -4,7 +4,7 @@
 
 b3_scanner:
   enabled: true
-  mode: bull_only  # Only scan for A+ Bull setups in bull regimes
+  mode: bidirectional  # Scan for both bull (B3>=6) and bear (B3<=-6) setups
 
   # v5: Continuous dynamic filter (replaces strict v3_setup AND-gate)
   # |B3| >= threshold AND ADX >= min → candidate passes to router
@@ -13,15 +13,30 @@ b3_scanner:
     adx_min: 15              # ADX >= 15 (basic trend requirement)
     enable_bear_signals: true # Allow B3 <= -6 for bear strategies
 
-  # v5: Feature-to-strategy routing (replaces static allowed list)
+  # v7: Regime-adaptive multi-strategy routing
+  # Returns LIST of strategies per ticker (not single). See dynamic_strategy_router.py.
   dynamic_router:
-    bull_low_iv_strong: long_calls         # B3>=6, IV<40, ADX>=25
-    bull_low_iv_moderate: bull_call_spreads # B3>=6, IV<40, ADX<25
-    bull_high_iv: bull_put_spreads         # B3>=6, IV>=40
-    bear_low_iv_strong: long_puts          # B3<=-6, IV<40, ADX>=25
-    bear_low_iv_moderate: bear_put_spreads # B3<=-6, IV<40, ADX<25
-    bear_high_iv: bear_call_spreads        # B3<=-6, IV>=40
-    iv_threshold: 40                       # IV rank boundary for debit vs credit
+    # Bull thresholds
+    bull_b3_min: 6
+    bull_strong_adx: 25
+    bull_moderate_adx: 15
+    bull_credit_b3: 8              # B3 min for bull_put_spreads (credit)
+    bull_high_conviction_b3: 10    # B3 min for long_calls
+    # Bear thresholds
+    bear_b3_max: -8
+    bear_strong_b3: -10
+    bear_min_adx: 20
+    bear_hedge_b3: -6              # B3 max for protective_puts / vix_calls
+    # Sideways thresholds
+    sideways_max_adx: 22
+    premium_max_adx: 20
+    # IV thresholds per direction
+    debit_iv_max: 60               # Debit strategies: IV must be < 60
+    credit_iv_min: 35              # Credit strategies: IV must be >= 35
+    premium_iv_min: 50             # Short premium: IV must be >= 50
+    vol_buy_iv_max: 55             # Vol buying (straddles): IV must be < 55
+    leaps_iv_max: 50               # LEAPS: IV must be < 50 (protect profit engine)
+    vix_calls_min_vix: 25          # VIX call spreads: VIX must be >= 25
 
   # B3 Score thresholds (used for B3 A+ setups on hardcoded tickers)
   scoring:
@@ -54,12 +69,12 @@ b3_scanner:
 
   # Position limits
   limits:
-    max_dynamic_positions: 12      # v5: more capacity (was 8)
-    max_dynamic_capital_pct: 0.30  # 30% max in dynamic picks (was 25%)
-    max_per_ticker: 2
+    max_dynamic_positions: 20      # v7: more capacity for multi-strategy (was 12)
+    max_dynamic_capital_pct: 0.35  # 35% max in dynamic picks (was 30%)
+    max_per_ticker: 3              # v7: allow multi-strategy on same ticker (was 2)
     size_discount: 0.75            # 75% of normal sizing
-    max_daily_new_dynamic: 8       # v5: more daily entries (was 5)
-    max_sector_concentration: 0.20
+    max_daily_new_dynamic: 15      # v7: more daily entries (was 8)
+    max_sector_concentration: 0.25 # v7: relaxed from 0.20
 
   # v3 exit rules (legacy — kept for reference, v5 uses strategy-specific + _dynamic_atr_exit)
   exits:
@@ -71,8 +86,8 @@ b3_scanner:
   # Sector rotation configuration
   sector_rotation:
     enabled: true
-    top_n_sectors: 4               # Only trade stocks in top 4 sectors
-    require_positive_absolute: true # Sector must have positive absolute momentum
+    top_n_sectors: 6               # v7: top 6 sectors (was 4, allows 55% of market)
+    require_positive_absolute: false # v7: relative momentum sufficient (was true)
     scoring_weights:
       1m: 0.50
       3m: 0.30
@@ -80,17 +95,21 @@ b3_scanner:
     sector_size_multipliers:       # Position size multiplier by sector rank
       1: 0.70
       2: 0.60
-      3: 0.50
-      4: 0.40
+      3: 0.55
+      4: 0.50
+      5: 0.45
+      6: 0.40
 
   # Allowed regimes for B3 scanning
-  # v5: Bear_Mild added for bearish directional plays on individual stocks
+  # v7: All regimes — router handles regime-appropriate strategy selection
   allowed_regimes:
     - Bull
     - Bull_Volatile
     - Recovery
     - Sideways
     - Bear_Mild
+    - Bear
+    - Volatile
 
 # ML Ranker configuration
 ml_ranker:

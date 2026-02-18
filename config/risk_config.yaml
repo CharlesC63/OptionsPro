@@ -24,8 +24,8 @@ position_limits:
   max_positions: 20
   max_per_sector: 5
   max_per_underlying: 3
-  max_per_underlying_dynamic: 2  # Dynamic stocks get tighter limit
-  max_positions_total: 20  # v5: increased for more dynamic capacity (was 16)
+  max_per_underlying_dynamic: 3  # v7: allow multi-strategy per ticker (was 2)
+  max_positions_total: 28  # v7: increased for multi-strategy dynamic routing (was 20)
   max_correlated: 0.60  # Max correlation between positions
 
 greeks_limits:
@@ -61,7 +61,7 @@ drawdown:
 # Daily loss limits
 daily_limits:
   max_daily_loss_pct: 0.05  # 5% max daily loss
-  max_daily_trades: 8
+  max_daily_trades: 15  # v7: increased for multi-strategy dynamic routing (was 8)
 
 # Correlation risk
 correlation:

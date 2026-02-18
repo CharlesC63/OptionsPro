@@ -15,8 +15,7 @@ Routes discovered tickers to regime-appropriate strategies:
     - vix_call_spreads: volatility spike plays when VIX elevated
 
   SIDEWAYS:
-    - iron_condors: range-bound + elevated IV (premium selling)
-    - short_premium: low ADX + high IV (theta decay)
+    - iron_condors: range-bound + elevated IV (defined-risk premium selling)
     - atm_straddles: cheap IV + squeeze building (volatility expansion)
 """
 
@@ -149,8 +148,8 @@ class DynamicStrategyRouter:
         strategies = []
         is_bear = b3_score <= self.bear_b3_max
 
-        # Bear Put Spreads: strong bear + reasonable IV
-        if is_bear and adx >= self.bear_min_adx and iv_rank < self.debit_iv_max:
+        # Bear Put Spreads: very strong bear + confirmed Bear regime only
+        if is_bear and adx >= self.bear_min_adx and iv_rank < self.debit_iv_max and regime == "Bear":
             strategies.append("bear_put_spreads")
 
         # Long Puts: very high conviction bearish
@@ -183,13 +182,13 @@ class DynamicStrategyRouter:
         """Sideways/Volatile routing — premium selling + vol expansion."""
         strategies = []
 
-        # Iron Condors: range-bound + elevated IV
-        if adx < self.sideways_max_adx and iv_rank >= self.credit_iv_min:
+        # Iron Condors: range-bound + elevated IV + NEUTRAL B3 (no trending tickers)
+        if adx < self.sideways_max_adx and iv_rank >= self.credit_iv_min and abs(b3_score) <= 4:
             strategies.append("iron_condors")
 
-        # Short Premium: low trend + high IV
-        if adx < self.premium_max_adx and iv_rank >= self.premium_iv_min:
-            strategies.append("short_premium")
+        # Short Premium: SKIPPED — naked short strangle (undefined risk)
+        # if adx < self.premium_max_adx and iv_rank >= self.premium_iv_min:
+        #     strategies.append("short_premium")
 
         # ATM Straddles: cheap IV + squeeze building → expect vol expansion
         if iv_rank < self.vol_buy_iv_max and squeeze_fired:

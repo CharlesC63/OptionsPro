@@ -1,0 +1,821 @@
+[
+  {
+    "train_accuracy": 0.7554858934169278,
+    "train_precision": 0.7692307692307693,
+    "train_recall": 0.6756756756756757,
+    "train_f1": 0.7194244604316546,
+    "train_samples": 319,
+    "train_positive_rate": 0.46394984326018807,
+    "val_accuracy": 0.43455497382198954,
+    "val_precision": 0.2972972972972973,
+    "val_recall": 0.28205128205128205,
+    "val_f1": 0.2894736842105263,
+    "val_samples": 191,
+    "val_avg_proba_positive": 0.4988062222233143,
+    "val_avg_proba_negative": 0.5018232243555104,
+    "fold": 0,
+    "train_start": "2022-01-03",
+    "train_end": "2022-10-03",
+    "val_start": "2022-10-03",
+    "val_end": "2023-01-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "atm_iv_level",
+        "importance": 1
+      },
+      {
+        "feature": "sq_bars",
+        "importance": 1
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 1
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 1
+      },
+      {
+        "feature": "regime_days",
+        "importance": 1
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 1
+      },
+      {
+        "feature": "vix",
+        "importance": 1
+      },
+      {
+        "feature": "rv_10d",
+        "importance": 1
+      },
+      {
+        "feature": "rsi_14",
+        "importance": 1
+      },
+      {
+        "feature": "gex_ratio",
+        "importance": 0
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7843137254901961,
+    "train_precision": 0.7230769230769231,
+    "train_recall": 0.831858407079646,
+    "train_f1": 0.7736625514403292,
+    "train_samples": 510,
+    "train_positive_rate": 0.44313725490196076,
+    "val_accuracy": 0.46524064171123,
+    "val_precision": 0.6486486486486487,
+    "val_recall": 0.21621621621621623,
+    "val_f1": 0.32432432432432434,
+    "val_samples": 187,
+    "val_avg_proba_positive": 0.48536620861753493,
+    "val_avg_proba_negative": 0.4809460488150008,
+    "fold": 1,
+    "train_start": "2022-01-03",
+    "train_end": "2023-01-03",
+    "val_start": "2023-01-03",
+    "val_end": "2023-04-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "equity_vs_initial",
+        "importance": 4
+      },
+      {
+        "feature": "adx",
+        "importance": 3
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 3
+      },
+      {
+        "feature": "vix",
+        "importance": 3
+      },
+      {
+        "feature": "underlying_return_5d",
+        "importance": 3
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 3
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 2
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 2
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 2
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 2
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7345767575322812,
+    "train_precision": 0.7331288343558282,
+    "train_recall": 0.7091988130563798,
+    "train_f1": 0.7209653092006033,
+    "train_samples": 697,
+    "train_positive_rate": 0.4835007173601148,
+    "val_accuracy": 0.43983402489626555,
+    "val_precision": 0.5555555555555556,
+    "val_recall": 0.24647887323943662,
+    "val_f1": 0.34146341463414637,
+    "val_samples": 241,
+    "val_avg_proba_positive": 0.4913445653098411,
+    "val_avg_proba_negative": 0.4911829821176379,
+    "fold": 2,
+    "train_start": "2022-01-03",
+    "train_end": "2023-04-03",
+    "val_start": "2023-04-03",
+    "val_end": "2023-07-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 3
+      },
+      {
+        "feature": "underlying_return_5d",
+        "importance": 2
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 2
+      },
+      {
+        "feature": "vix",
+        "importance": 2
+      },
+      {
+        "feature": "is_debit",
+        "importance": 1
+      },
+      {
+        "feature": "vix_bucket",
+        "importance": 1
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 1
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 1
+      },
+      {
+        "feature": "rv_21d",
+        "importance": 1
+      },
+      {
+        "feature": "rv_10d",
+        "importance": 1
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.6833688699360341,
+    "train_precision": 0.6678966789667896,
+    "train_recall": 0.755741127348643,
+    "train_f1": 0.7091087169441724,
+    "train_samples": 938,
+    "train_positive_rate": 0.5106609808102346,
+    "val_accuracy": 0.37209302325581395,
+    "val_precision": 0.3225806451612903,
+    "val_recall": 0.625,
+    "val_f1": 0.425531914893617,
+    "val_samples": 215,
+    "val_avg_proba_positive": 0.5064498761757282,
+    "val_avg_proba_negative": 0.5091434485427616,
+    "fold": 3,
+    "train_start": "2022-01-03",
+    "train_end": "2023-07-03",
+    "val_start": "2023-07-03",
+    "val_end": "2023-10-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "iv_rank",
+        "importance": 4
+      },
+      {
+        "feature": "vix",
+        "importance": 3
+      },
+      {
+        "feature": "iv_hv_ratio",
+        "importance": 2
+      },
+      {
+        "feature": "regime_days",
+        "importance": 2
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 1
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 1
+      },
+      {
+        "feature": "dte_at_entry",
+        "importance": 1
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 1
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 1
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 1
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.6851691240242844,
+    "train_precision": 0.6560509554140127,
+    "train_recall": 0.7370304114490162,
+    "train_f1": 0.6941870261162595,
+    "train_samples": 1153,
+    "train_positive_rate": 0.48482220294882916,
+    "val_accuracy": 0.5185185185185185,
+    "val_precision": 0.6842105263157895,
+    "val_recall": 0.312,
+    "val_f1": 0.42857142857142855,
+    "val_samples": 216,
+    "val_avg_proba_positive": 0.4939228440672446,
+    "val_avg_proba_negative": 0.4915973500307598,
+    "fold": 4,
+    "train_start": "2022-01-03",
+    "train_end": "2023-10-03",
+    "val_start": "2023-10-03",
+    "val_end": "2024-01-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "vix",
+        "importance": 3
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 2
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 2
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 2
+      },
+      {
+        "feature": "regime_days",
+        "importance": 2
+      },
+      {
+        "feature": "atm_iv_level",
+        "importance": 1
+      },
+      {
+        "feature": "flow_score",
+        "importance": 1
+      },
+      {
+        "feature": "dte_at_entry",
+        "importance": 1
+      },
+      {
+        "feature": "underlying_return_21d",
+        "importance": 1
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 1
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7195032870708546,
+    "train_precision": 0.7259036144578314,
+    "train_recall": 0.7046783625730995,
+    "train_f1": 0.7151335311572701,
+    "train_samples": 1369,
+    "train_positive_rate": 0.4996347699050402,
+    "val_accuracy": 0.5277777777777778,
+    "val_precision": 0.5573770491803278,
+    "val_recall": 0.6868686868686869,
+    "val_f1": 0.6153846153846154,
+    "val_samples": 180,
+    "val_avg_proba_positive": 0.5111750085523465,
+    "val_avg_proba_negative": 0.5102125014154653,
+    "fold": 5,
+    "train_start": "2022-01-03",
+    "train_end": "2024-01-03",
+    "val_start": "2024-01-03",
+    "val_end": "2024-04-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "equity_vs_initial",
+        "importance": 9
+      },
+      {
+        "feature": "regime_days",
+        "importance": 8
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 5
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 4
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 3
+      },
+      {
+        "feature": "dte_at_entry",
+        "importance": 3
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 3
+      },
+      {
+        "feature": "rsi_14",
+        "importance": 3
+      },
+      {
+        "feature": "iv_hv_ratio",
+        "importance": 2
+      },
+      {
+        "feature": "rv_10d",
+        "importance": 2
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7908327953518399,
+    "train_precision": 0.7992177314211213,
+    "train_recall": 0.7828863346104725,
+    "train_f1": 0.7909677419354839,
+    "train_samples": 1549,
+    "train_positive_rate": 0.5054874112330536,
+    "val_accuracy": 0.5087719298245614,
+    "val_precision": 0.5873015873015873,
+    "val_recall": 0.3894736842105263,
+    "val_f1": 0.46835443037974683,
+    "val_samples": 171,
+    "val_avg_proba_positive": 0.4862213847756607,
+    "val_avg_proba_negative": 0.4358097884801204,
+    "fold": 6,
+    "train_start": "2022-01-03",
+    "train_end": "2024-04-03",
+    "val_start": "2024-04-03",
+    "val_end": "2024-07-03",
+    "coverage": 0.1286549707602339,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 40
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 38
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 26
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 25
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 23
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 20
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 18
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 17
+      },
+      {
+        "feature": "vix",
+        "importance": 17
+      },
+      {
+        "feature": "rv_21d",
+        "importance": 17
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7203488372093023,
+    "train_precision": 0.7441574415744158,
+    "train_recall": 0.6890660592255126,
+    "train_f1": 0.7155529272619752,
+    "train_samples": 1720,
+    "train_positive_rate": 0.5104651162790698,
+    "val_accuracy": 0.5611111111111111,
+    "val_precision": 0.5068493150684932,
+    "val_recall": 0.4625,
+    "val_f1": 0.48366013071895425,
+    "val_samples": 180,
+    "val_avg_proba_positive": 0.5053218964485795,
+    "val_avg_proba_negative": 0.49473498958733325,
+    "fold": 7,
+    "train_start": "2022-01-03",
+    "train_end": "2024-07-03",
+    "val_start": "2024-07-03",
+    "val_end": "2024-10-03",
+    "coverage": 0.11666666666666667,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 20
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 11
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 11
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 9
+      },
+      {
+        "feature": "rv_21d",
+        "importance": 8
+      },
+      {
+        "feature": "price_vs_call_wall",
+        "importance": 8
+      },
+      {
+        "feature": "price_vs_50sma",
+        "importance": 7
+      },
+      {
+        "feature": "vix",
+        "importance": 6
+      },
+      {
+        "feature": "open_positions",
+        "importance": 6
+      },
+      {
+        "feature": "dte_at_entry",
+        "importance": 6
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.6357894736842106,
+    "train_precision": 0.6193895870736086,
+    "train_recall": 0.7202505219206681,
+    "train_f1": 0.666023166023166,
+    "train_samples": 1900,
+    "train_positive_rate": 0.5042105263157894,
+    "val_accuracy": 0.4697674418604651,
+    "val_precision": 0.5277777777777778,
+    "val_recall": 0.6229508196721312,
+    "val_f1": 0.5714285714285714,
+    "val_samples": 215,
+    "val_avg_proba_positive": 0.4993539026123264,
+    "val_avg_proba_negative": 0.5009652463693904,
+    "fold": 8,
+    "train_start": "2022-01-03",
+    "train_end": "2024-10-03",
+    "val_start": "2024-10-03",
+    "val_end": "2025-01-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 3
+      },
+      {
+        "feature": "price_vs_20sma",
+        "importance": 3
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 3
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 2
+      },
+      {
+        "feature": "iv_hv_ratio",
+        "importance": 2
+      },
+      {
+        "feature": "vix",
+        "importance": 2
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 1
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 1
+      },
+      {
+        "feature": "atm_iv_level",
+        "importance": 1
+      },
+      {
+        "feature": "underlying_return_21d",
+        "importance": 1
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.6018912529550827,
+    "train_precision": 0.7270992366412213,
+    "train_recall": 0.3527777777777778,
+    "train_f1": 0.47506234413965087,
+    "train_samples": 2115,
+    "train_positive_rate": 0.5106382978723404,
+    "val_accuracy": 0.45454545454545453,
+    "val_precision": 0.2553191489361702,
+    "val_recall": 0.19672131147540983,
+    "val_f1": 0.2222222222222222,
+    "val_samples": 154,
+    "val_avg_proba_positive": 0.49932924668926076,
+    "val_avg_proba_negative": 0.5016782513779119,
+    "fold": 9,
+    "train_start": "2022-01-03",
+    "train_end": "2025-01-03",
+    "val_start": "2025-01-03",
+    "val_end": "2025-04-03",
+    "coverage": 0.0,
+    "top_features": [
+      {
+        "feature": "iv_rank",
+        "importance": 3
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 3
+      },
+      {
+        "feature": "regime_days",
+        "importance": 2
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 2
+      },
+      {
+        "feature": "underlying_return_21d",
+        "importance": 2
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 1
+      },
+      {
+        "feature": "price_vs_20sma",
+        "importance": 1
+      },
+      {
+        "feature": "same_underlying_count",
+        "importance": 1
+      },
+      {
+        "feature": "open_positions",
+        "importance": 1
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 1
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7245482591449978,
+    "train_precision": 0.7190152801358234,
+    "train_recall": 0.7423312883435583,
+    "train_f1": 0.7304872789995688,
+    "train_samples": 2269,
+    "train_positive_rate": 0.502864698104892,
+    "val_accuracy": 0.5792682926829268,
+    "val_precision": 0.71875,
+    "val_recall": 0.4742268041237113,
+    "val_f1": 0.5714285714285714,
+    "val_samples": 164,
+    "val_avg_proba_positive": 0.49017650540558205,
+    "val_avg_proba_negative": 0.4627100846452192,
+    "fold": 10,
+    "train_start": "2022-01-03",
+    "train_end": "2025-04-03",
+    "val_start": "2025-04-03",
+    "val_end": "2025-07-03",
+    "coverage": 0.04878048780487805,
+    "top_features": [
+      {
+        "feature": "equity_vs_initial",
+        "importance": 24
+      },
+      {
+        "feature": "regime_days",
+        "importance": 24
+      },
+      {
+        "feature": "price_vs_zero_gamma",
+        "importance": 21
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 20
+      },
+      {
+        "feature": "put_call_vol_ratio",
+        "importance": 19
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 19
+      },
+      {
+        "feature": "vix",
+        "importance": 19
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 17
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 16
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 14
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.718865598027127,
+    "train_precision": 0.7216,
+    "train_recall": 0.72859450726979,
+    "train_f1": 0.72508038585209,
+    "train_samples": 2433,
+    "train_positive_rate": 0.5088368269625976,
+    "val_accuracy": 0.5380952380952381,
+    "val_precision": 0.6320754716981132,
+    "val_recall": 0.536,
+    "val_f1": 0.5800865800865801,
+    "val_samples": 210,
+    "val_avg_proba_positive": 0.5002713833732514,
+    "val_avg_proba_negative": 0.49629306588780425,
+    "fold": 11,
+    "train_start": "2022-01-03",
+    "train_end": "2025-07-03",
+    "val_start": "2025-07-03",
+    "val_end": "2025-10-03",
+    "coverage": 0.02857142857142857,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 25
+      },
+      {
+        "feature": "vix",
+        "importance": 14
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 14
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 10
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 10
+      },
+      {
+        "feature": "regime_transitions_30d",
+        "importance": 10
+      },
+      {
+        "feature": "underlying_return_21d",
+        "importance": 9
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 9
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 6
+      },
+      {
+        "feature": "strategy",
+        "importance": 6
+      }
+    ]
+  },
+  {
+    "train_accuracy": 0.7385546727203935,
+    "train_precision": 0.739657631954351,
+    "train_recall": 0.7608217168011738,
+    "train_f1": 0.7500904159132007,
+    "train_samples": 2643,
+    "train_positive_rate": 0.5157018539538404,
+    "val_accuracy": 0.6113989637305699,
+    "val_precision": 0.5175438596491229,
+    "val_recall": 0.7468354430379747,
+    "val_f1": 0.6113989637305699,
+    "val_samples": 193,
+    "val_avg_proba_positive": 0.5344530918915852,
+    "val_avg_proba_negative": 0.4983868237453881,
+    "fold": 12,
+    "train_start": "2022-01-03",
+    "train_end": "2025-10-03",
+    "val_start": "2025-10-03",
+    "val_end": "2026-01-03",
+    "coverage": 0.30569948186528495,
+    "top_features": [
+      {
+        "feature": "regime_days",
+        "importance": 58
+      },
+      {
+        "feature": "iv_rank",
+        "importance": 45
+      },
+      {
+        "feature": "vix",
+        "importance": 44
+      },
+      {
+        "feature": "regime_conf",
+        "importance": 41
+      },
+      {
+        "feature": "sq_momentum",
+        "importance": 39
+      },
+      {
+        "feature": "equity_vs_initial",
+        "importance": 34
+      },
+      {
+        "feature": "portfolio_heat",
+        "importance": 33
+      },
+      {
+        "feature": "volume_ratio",
+        "importance": 32
+      },
+      {
+        "feature": "underlying_return_21d",
+        "importance": 27
+      },
+      {
+        "feature": "price_vs_zero_gamma",
+        "importance": 26
+      }
+    ]
+  }
+]

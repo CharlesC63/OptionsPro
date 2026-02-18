@@ -435,6 +435,7 @@ class LocalBacktester:
                 orats_data = self._get_orats_proxy(data, date, underlying)
                 self.micro_provider.set_daily_data(orats_data, chain, price)
                 micro_signals = self.micro_provider.get_full_microstructure(underlying, price)
+                micro_signals["vix"] = vix
 
                 self._check_entries(
                     date, chain, price, underlying, regime, confidence,
@@ -1303,8 +1304,9 @@ class LocalBacktester:
             _SKIP = {
                 "diagonals", "gamma_scalping", "bear_put_diagonals",  # active mgmt
                 "wide_iron_condors",  # 0% WR — structurally broken
-                # v8.0: iron_condors, risk_reversals, bull_call_spreads,
-                # bull_put_spreads re-enabled — ML entry gating filters bad entries
+                "value_call_spreads",  # 21.8% WR, -$7.4K — not dynamically routed, net drag
+                "short_premium",      # naked short strangle — undefined risk
+                "risk_reversals",     # naked short put — undefined risk
             }
             strategies = [s for s in strategies if s.strategy_name not in _SKIP]
 
@@ -2048,6 +2050,7 @@ class LocalBacktester:
             orats_data = self._get_orats_proxy(data, date, ticker)
             self.micro_provider.set_daily_data(orats_data, chain, price)
             micro_signals = self.micro_provider.get_full_microstructure(ticker, price)
+            micro_signals["vix"] = vix
 
             # Enter through unified pipeline with ML sizing
             self._check_entries(
@@ -2193,6 +2196,7 @@ class LocalBacktester:
             orats_data = self._get_orats_proxy(data, date, ticker)
             self.micro_provider.set_daily_data(orats_data, chain, price)
             micro_signals = self.micro_provider.get_full_microstructure(ticker, price)
+            micro_signals["vix"] = vix
 
             # Sector rank for this ticker
             sr_rank = self._get_dynamic_sector_rank(scan.sector, sector_rankings)

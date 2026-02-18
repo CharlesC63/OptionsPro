@@ -2,7 +2,9 @@
 Protective Put — Bucket B (30-60 DTE)
 
 Buys OTM puts as portfolio insurance. Used in Bear regime
-to hedge downside risk. Low cost, high payoff in crashes.
+to hedge downside risk. Defined risk — max loss is premium paid.
+
+Only deployed on index ETFs (SPY, QQQ, IWM) as portfolio-level hedges.
 """
 
 import pandas as pd
@@ -12,6 +14,9 @@ from typing import Dict, List, Tuple
 from src.layer3_execution.strategies.base_strategy import BaseStrategy, TradeOrder
 
 logger = logging.getLogger(__name__)
+
+# Only hedge via index ETFs — not individual dynamic tickers
+_HEDGE_UNDERLYINGS = {"SPY", "QQQ", "IWM"}
 
 
 class ProtectivePutStrategy(BaseStrategy):
@@ -25,7 +30,7 @@ class ProtectivePutStrategy(BaseStrategy):
             "entry_dte_max": 60,
             "exit_dte_max": 14,
             "profit_target_pct": 1.00,  # 100% — let winners run in a crash
-            "stop_loss_pct": 0.80,      # wide stop — insurance may lose before paying off
+            "stop_loss_pct": 0.60,      # Tighter stop (was 0.80 — never triggered)
             "otm_pct": 0.05,            # 5% OTM
             "max_debit_pct": 0.02,      # max 2% of capital per contract
         }
@@ -56,6 +61,10 @@ class ProtectivePutStrategy(BaseStrategy):
         if chain.empty:
             return []
 
+        # Only deploy on index ETFs as portfolio-level hedges
+        if underlying not in _HEDGE_UNDERLYINGS:
+            return []
+
         dte_min = self.config["entry_dte_min"]
         dte_max = self.config["entry_dte_max"]
         puts = chain[
@@ -78,7 +87,7 @@ class ProtectivePutStrategy(BaseStrategy):
         if debit <= 0:
             return []
 
-        # Check max debit constraint (max_debit_pct is already decimal, e.g. 0.02 = 2%)
+        # Check max debit constraint
         max_debit = capital * self.config["max_debit_pct"]
         if debit * 100 > max_debit:
             return []

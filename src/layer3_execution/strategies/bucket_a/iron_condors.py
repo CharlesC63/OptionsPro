@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class IronCondorStrategy(BaseStrategy):
     strategy_name = "iron_condors"
     bucket = "A"
-    allowed_regimes = ["Sideways", "Bull_Volatile", "Volatile", "Bull"]
+    allowed_regimes = ["Sideways", "Volatile"]  # Removed Bull/Bull_Volatile — ICs get steamrolled on directional moves
 
     def __init__(self, config: Dict = None):
         defaults = {
@@ -35,7 +35,7 @@ class IronCondorStrategy(BaseStrategy):
             "short_delta_put": -0.16,
             "wing_delta_call": 0.05,
             "wing_delta_put": -0.05,
-            "width": 5,
+            "width": 7,  # Widened from 5 — more room for noise before max loss
         }
         if config:
             defaults.update(config)
@@ -85,8 +85,8 @@ class IronCondorStrategy(BaseStrategy):
 
         width = self.config["width"]
 
-        # Short call: ~16 delta OTM (approximately 1 SD)
-        short_call_strike = underlying_price * 1.02  # ~2% OTM as proxy
+        # Short call: ~16 delta OTM (~1 SD, 3.5% OTM)
+        short_call_strike = underlying_price * 1.035  # 3.5% OTM (was 2% — too tight)
         short_call = calls.iloc[(calls["strike"] - short_call_strike).abs().argsort().iloc[0]]
 
         # Long call: wing
@@ -96,8 +96,8 @@ class IronCondorStrategy(BaseStrategy):
             return []
         long_call = long_call_candidates.iloc[0]
 
-        # Short put: ~16 delta OTM
-        short_put_strike = underlying_price * 0.98
+        # Short put: ~16 delta OTM (3.5% OTM)
+        short_put_strike = underlying_price * 0.965  # 3.5% OTM (was 2% — too tight)
         short_put = puts.iloc[(puts["strike"] - short_put_strike).abs().argsort().iloc[0]]
 
         # Long put: wing

@@ -23,7 +23,7 @@ b3_scanner:
     bull_credit_b3: 8              # B3 min for bull_put_spreads (credit)
     bull_high_conviction_b3: 10    # B3 min for long_calls
     # Bear thresholds
-    bear_b3_max: -8
+    bear_b3_max: -12
     bear_strong_b3: -10
     bear_min_adx: 20
     bear_hedge_b3: -6              # B3 max for protective_puts / vix_calls
@@ -36,7 +36,7 @@ b3_scanner:
     premium_iv_min: 50             # Short premium: IV must be >= 50
     vol_buy_iv_max: 55             # Vol buying (straddles): IV must be < 55
     leaps_iv_max: 50               # LEAPS: IV must be < 50 (protect profit engine)
-    vix_calls_min_vix: 25          # VIX call spreads: VIX must be >= 25
+    vix_calls_min_vix: 20          # VIX call spreads: VIX must be >= 20 (aligned with timing config)
 
   # B3 Score thresholds (used for B3 A+ setups on hardcoded tickers)
   scoring:

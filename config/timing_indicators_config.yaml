@@ -25,7 +25,7 @@ timing_orchestrator:
     iron_condors:
       prefer_squeeze: true
       squeeze_levels: ['low', 'mid', 'high']
-      max_adx: 35
+      max_adx: 18  # Tightened from 35 — ICs need truly range-bound (ADX < 18)
       require_positive_gamma: false
       require_iv_rank_above: 30
       max_flow_directional: 0.8

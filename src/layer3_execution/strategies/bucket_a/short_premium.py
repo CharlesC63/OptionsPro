@@ -29,7 +29,7 @@ class ShortPremiumStrategy(BaseStrategy):
             "stop_loss_pct": 0.50,
             "call_otm_pct": 0.03,  # 3% OTM
             "put_otm_pct": 0.03,
-            "min_iv_rank": 50,     # need elevated IV to sell premium
+            "min_iv_rank": 40,     # Aligned with timing config (was 50 — double-gate conflict)
         }
         if config:
             defaults.update(config)
@@ -44,8 +44,10 @@ class ShortPremiumStrategy(BaseStrategy):
             return False, f"IV rank {iv_rank:.0f} too low for premium selling"
         if flow_score > 0.7:
             return False, f"Flow too directional ({flow_score:.2f}) for short strangle"
-        if gamma == "NEGATIVE_GAMMA":
-            return False, "Negative gamma — amplified moves risk"
+        # Only reject extreme negative gamma (strong dealer hedging amplification)
+        gamma_ratio = micro.get("gamma", {}).get("gex_ratio", 0.5)
+        if gamma == "NEGATIVE_GAMMA" and gamma_ratio < 0.35:
+            return False, f"Extreme negative gamma (ratio {gamma_ratio:.2f}) — amplified moves risk"
 
         return True, "OK"
 
@@ -92,10 +94,7 @@ class ShortPremiumStrategy(BaseStrategy):
         if total_credit <= 0:
             return []
 
-        # Restrict to liquid, wide-spread underlyings (exclude IWM)
-        allowed = self.config.get("allowed_underlyings", ["SPY", "QQQ"])
-        if underlying not in allowed:
-            return []
+        # Removed allowed_underlyings restriction — dynamic router handles eligibility
 
         order = TradeOrder(
             strategy_name=self.strategy_name,

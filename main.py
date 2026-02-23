@@ -859,8 +859,8 @@ class LiveTradingBot:
             if conviction_mult == 0.0:
                 continue
 
-            # Position sizing (75% discount for dynamic picks)
-            dynamic_discount = 0.75
+            # Position sizing (B3 + conviction already filter quality, no discount)
+            dynamic_discount = 1.0
             stats = STRATEGY_STATS.get(
                 strategy_name,
                 {"win_rate": 0.50, "avg_win": 0.20, "avg_loss": 0.20},

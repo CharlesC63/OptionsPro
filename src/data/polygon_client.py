@@ -57,7 +57,7 @@ class PolygonClient:
             raise ValueError(
                 "Polygon API key not found. Set POLYGON_API_KEY env var or .env file."
             )
-        self.client = RESTClient(api_key=key, request_timeout=120)
+        self.client = RESTClient(api_key=key, connect_timeout=30, read_timeout=120)
         self._limiter = RateLimiter(calls_per_minute)
 
     # ==================================================================

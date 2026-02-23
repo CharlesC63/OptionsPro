@@ -35,6 +35,8 @@ class OrderManager:
     Integrates with Alpaca's trading API for execution.
     """
 
+    MAX_DAY_TRADES = 2  # Stay under PDT threshold (3 in 5 rolling days)
+
     def __init__(self, broker_client=None):
         self.broker = broker_client
         self.pending_orders: List[ManagedOrder] = []
@@ -57,6 +59,41 @@ class OrderManager:
             managed.status = "simulated"
             self.filled_orders.append(managed)
             return managed
+
+        # Pre-check account state to avoid spamming rejected orders
+        try:
+            acct = self.broker.get_account()
+
+            # Day trade limit — stay under PDT threshold
+            dt_count = int(acct.daytrade_count or 0)
+            if dt_count >= self.MAX_DAY_TRADES:
+                managed.status = "rejected"
+                managed.error = (
+                    f"Day trade limit reached: {dt_count}/{self.MAX_DAY_TRADES} "
+                    f"(PDT protection)"
+                )
+                self.rejected_orders.append(managed)
+                logger.warning(
+                    f"Skipping {trade_order.strategy_name}/{trade_order.underlying}: {managed.error}"
+                )
+                return managed
+
+            # Buying power check
+            if trade_order.max_loss > 0:
+                buying_power = float(acct.options_buying_power)
+                if buying_power < trade_order.max_loss:
+                    managed.status = "rejected"
+                    managed.error = (
+                        f"Insufficient buying power: ${buying_power:,.2f} "
+                        f"< ${trade_order.max_loss:,.2f} required"
+                    )
+                    self.rejected_orders.append(managed)
+                    logger.warning(
+                        f"Skipping {trade_order.strategy_name}/{trade_order.underlying}: {managed.error}"
+                    )
+                    return managed
+        except Exception as e:
+            logger.debug(f"Account pre-check failed, proceeding: {e}")
 
         try:
             if len(trade_order.legs) == 1:
@@ -168,7 +205,9 @@ class OrderManager:
             )
 
         # Submit as atomic multi-leg order
-        if order.order_type == "limit" and order.limit_price is not None:
+        # net_debit/net_credit spreads must use limit orders for proper margin calc
+        has_limit = order.order_type in ("limit", "net_debit", "net_credit") and order.limit_price is not None
+        if has_limit:
             req = LimitOrderRequest(
                 qty=spread_qty,
                 time_in_force=TimeInForce.DAY,

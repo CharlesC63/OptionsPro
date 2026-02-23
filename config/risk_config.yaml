@@ -1,31 +1,31 @@
 # ═══════════════════════════════════════════════════════════════
-# Risk Management Configuration
+# Risk Management Configuration — $10k Aggressive
 # ═══════════════════════════════════════════════════════════════
 
 kelly:
   fraction: 0.50  # Half-Kelly for conservative sizing
   min_edge: 0.05  # Minimum edge required to trade
-  max_position_pct: 0.10  # Never more than 10% in one trade
-  max_position_pct_dynamic: 0.06  # 6% max per dynamic stock (unified pipeline)
+  max_position_pct: 0.15  # 15% max per trade ($1,500 on $10k)
+  max_position_pct_dynamic: 0.12  # 12% max per dynamic stock ($1,200)
   vix_scaling:
     low: 1.0      # VIX < 15
-    medium: 0.75   # VIX 15-25
-    high: 0.50     # VIX 25-35
-    extreme: 0.25  # VIX > 35
+    medium: 0.85   # VIX 15-25 (was 0.75 — less penalizing on small account)
+    high: 0.60     # VIX 25-35
+    extreme: 0.30  # VIX > 35
   vix_thresholds:
     low: 15
     medium: 25
     high: 35
 
 position_limits:
-  bucket_a_pct: 0.05   # Max 5% per Bucket A trade
-  bucket_b_pct: 0.08   # Max 8% per Bucket B trade
-  portfolio_heat: 0.80  # Max 80% capital deployed
-  max_positions: 20
-  max_per_sector: 5
-  max_per_underlying: 3
-  max_per_underlying_dynamic: 3  # v7: allow multi-strategy per ticker (was 2)
-  max_positions_total: 28  # v7: increased for multi-strategy dynamic routing (was 20)
+  bucket_a_pct: 0.08   # 8% per Bucket A trade ($800 on $10k)
+  bucket_b_pct: 0.12   # 12% per Bucket B trade ($1,200 on $10k)
+  portfolio_heat: 0.90  # 90% capital deployed (aggressive)
+  max_positions: 15
+  max_per_sector: 3
+  max_per_underlying: 2
+  max_per_underlying_dynamic: 2
+  max_positions_total: 15
   max_correlated: 0.60  # Max correlation between positions
 
 greeks_limits:
@@ -60,8 +60,8 @@ drawdown:
 
 # Daily loss limits
 daily_limits:
-  max_daily_loss_pct: 0.05  # 5% max daily loss
-  max_daily_trades: 15  # v7: increased for multi-strategy dynamic routing (was 8)
+  max_daily_loss_pct: 0.05  # 5% max daily loss ($500 on $10k)
+  max_daily_trades: 8  # Reduced from 15 — still plenty for $10k
 
 # Correlation risk
 correlation:

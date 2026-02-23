@@ -22,12 +22,13 @@ class ORATSClient:
         self.token = os.getenv("ORATS_API_TOKEN")
         if not self.token:
             raise ValueError("ORATS_API_TOKEN not set in environment")
-        self.headers = {"Authorization": self.token}
 
     def _get(self, endpoint: str, params: Optional[dict] = None) -> dict:
         """Make authenticated GET request to ORATS API."""
         url = f"{self.base_url}{endpoint}"
-        resp = requests.get(url, headers=self.headers, params=params, timeout=30)
+        params = params or {}
+        params["token"] = self.token
+        resp = requests.get(url, params=params, timeout=30)
         resp.raise_for_status()
         return resp.json()
 

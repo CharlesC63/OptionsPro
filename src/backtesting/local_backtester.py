@@ -24,6 +24,7 @@ from src.layer1_regime.full_kmrf_detector import FullKMRFDetector
 from src.layer1_75_timing.ttm_squeeze import TTMSqueeze
 from src.layer1_75_timing.adx_volume_filter import ADXVolumeFilter
 from src.layer1_75_timing.timing_orchestrator import TimingOrchestrator
+from src.layer1_75_timing.squeeze_ultra import SqueezeUltra
 from src.layer3_execution.strategy_selector import StrategySelector
 from src.layer3_execution.position_tracker import PositionTracker
 from src.layer3_execution.exits.atr_trailing_stop import AdaptiveATRTrailingStop
@@ -114,6 +115,7 @@ class LocalBacktester:
         mode: str = "hardcoded",
         ml_mode: str = "off",  # "off", "collect", "predict"
         ml_config: Dict = None,
+        disable_components: List[str] = None,
     ):
         self.start_date = start_date
         self.end_date = end_date
@@ -121,6 +123,24 @@ class LocalBacktester:
         self.warmup_days = warmup_days
         self.mode = mode  # 'hardcoded', 'dynamic', or 'ml'
         self.ml_mode = ml_mode  # 'off'=normal, 'collect'=log features, 'predict'=ML gates
+
+        # Ablation toggles: disable specific components for marginal contribution analysis
+        dc = set(disable_components or [])
+        self._disable_timing = "timing_orchestrator" in dc
+        self._disable_micro = "microstructure_gates" in dc
+        self._disable_gex = "gex_filters" in dc
+        self._disable_atr_exit = "atr_trailing_stop" in dc
+        self._disable_sector = "sector_rotation" in dc
+        self._disable_ml = "ml_entry_classifier" in dc
+        if self._disable_ml:
+            self.ml_mode = "off"  # Force ML off
+
+        # v9 production: permanently disable per ablation results
+        # (timing -1.68 Sharpe, ATR stops -0.45, ML classifier +0.00)
+        self._disable_timing = True
+        self._disable_atr_exit = True
+        self._disable_ml = True
+        self.ml_mode = "off"
 
         # New backtesting components
         self.data_loader = BacktestDataLoader()
@@ -134,6 +154,15 @@ class LocalBacktester:
         self.squeeze = TTMSqueeze(f"{config_dir}/timing_indicators_config.yaml")
         self.adx_vol = ADXVolumeFilter(f"{config_dir}/timing_indicators_config.yaml")
         self.timing_orch = TimingOrchestrator(f"{config_dir}/timing_indicators_config.yaml")
+
+        # v9: Squeeze Ultra — ideal squeeze detection
+        import yaml as _yaml
+        with open(f"{config_dir}/timing_indicators_config.yaml", "r") as f:
+            _timing_cfg = _yaml.safe_load(f)
+        _ultra_cfg = _timing_cfg.get("squeeze_ultra", {})
+        self._squeeze_ultra_enabled = _ultra_cfg.get("enabled", False)
+        self._squeeze_ultra = SqueezeUltra(_ultra_cfg) if self._squeeze_ultra_enabled else None
+
         self.strategy_selector = StrategySelector(f"{config_dir}/strategy_config.yaml")
         self.position_tracker = PositionTracker()
         self.position_sizer = PositionSizer(f"{config_dir}/risk_config.yaml")
@@ -195,7 +224,14 @@ class LocalBacktester:
         self.daily_trade_count = 0
         self._consecutive_idle_days = 0  # Dead zone theta fallback counter
         self._total_transaction_costs = 0.0  # v3.4 cumulative round-trip costs
+        self._regime_name_prev = ""
+        self._regime_days = 0  # Consecutive days in current regime
         self._earnings_blackout: Dict[str, set] = {}  # v3.4: ticker → set of blackout dates
+
+        # Log ablation config if any toggles are active
+        active_toggles = [c for c in (disable_components or [])]
+        if active_toggles:
+            logger.info(f"Ablation mode: disabled components = {active_toggles}")
 
         # Output collectors
         self.equity_curve: List[tuple] = []
@@ -368,6 +404,13 @@ class LocalBacktester:
         # L1: Regime Detection (SPY-based, market-level signal)
         regime, confidence = self._detect_regime(date, data)
 
+        # Track consecutive days in regime (for BPS 2-day confirmation)
+        if regime == self._regime_name_prev:
+            self._regime_days += 1
+        else:
+            self._regime_days = 1
+            self._regime_name_prev = regime
+
         # SPY price for sector scoring / fallback
         spy_price = self._get_spy_close(data, date)
         if spy_price <= 0:
@@ -436,11 +479,20 @@ class LocalBacktester:
                 self.micro_provider.set_daily_data(orats_data, chain, price)
                 micro_signals = self.micro_provider.get_full_microstructure(underlying, price)
                 micro_signals["vix"] = vix
+                if self._disable_gex:
+                    micro_signals.setdefault("gamma", {})["gamma_regime"] = "NEUTRAL_GAMMA"
+                    micro_signals.setdefault("gamma", {})["gex_ratio"] = 0.5
+
+                # v9: Get per-underlying Squeeze Ultra signal
+                hc_ultra = None
+                if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+                    hc_ultra = self._squeeze_ultra.get_signal(underlying, date)
 
                 self._check_entries(
                     date, chain, price, underlying, regime, confidence,
                     micro_signals, squeeze_signal, adx_signal,
                     sector_scores, event_status, dd_status, vix,
+                    ultra_signal=hc_ultra,
                 )
 
         # Dynamic universe: scan for additional tickers beyond the 8 hardcoded
@@ -826,7 +878,7 @@ class LocalBacktester:
                 exit_reason = f"Profit target ({profit_pct:.1%} of max)"
 
             # 2. P&L-based adaptive stops with ATR regime scaling (v6.1)
-            if not should_exit:
+            if not should_exit and not self._disable_atr_exit:
                 # Look up ATR z-score and squeeze state for regime detection
                 exit_feats = self._get_exit_features(date, pos.underlying)
                 meta = pos.metadata if hasattr(pos, 'metadata') and pos.metadata else {}
@@ -847,6 +899,13 @@ class LocalBacktester:
                     entry_price=pos.entry_price,
                     max_profit=getattr(pos, 'max_profit', 0),
                 )
+
+            # 2b. Fixed stop-loss fallback when ATR exits disabled (ablation)
+            if not should_exit and self._disable_atr_exit:
+                sl_pct = 0.50 if pos.bucket == "A" else 0.65
+                if loss_pct >= sl_pct:
+                    should_exit = True
+                    exit_reason = f"Fixed stop-loss ({loss_pct:.1%} >= {sl_pct:.0%})"
 
             # 3. DTE guard — v6: softened (A: 3→2, B: 14→7)
             if not should_exit:
@@ -1263,6 +1322,7 @@ class LocalBacktester:
         strategy_override: str = None,
         ml_sizing_mult: float = None,
         ml_metadata: Dict = None,
+        ultra_signal: Dict = None,
     ) -> None:
         """Evaluate new entry opportunities for a specific underlying.
 
@@ -1351,12 +1411,13 @@ class LocalBacktester:
                     underlying, sector_scores
                 )
 
-            # Timing evaluation
+            # Timing evaluation (v9: pass ultra_signal for ideal squeeze boost)
             timing_result = self.timing_orch.evaluate_entry(
                 strategy.strategy_name,
                 squeeze_signal,
                 adx_signal,
                 micro_signals,
+                ultra_signal=ultra_signal,
             )
 
             # ML feature computation (collect or predict mode)
@@ -1400,7 +1461,8 @@ class LocalBacktester:
                 ticker=underlying,
                 near_earnings=False,
                 skip_regime_gate=bool(strategy_override),  # Dynamic: skip regime (router already decided)
-                skip_timing_gate=False,                     # Always enforce timing gate
+                skip_timing_gate=self._disable_timing,      # Ablation: bypass timing gate
+                skip_micro_gate=self._disable_micro,        # Ablation: bypass microstructure gate
             )
             ml_prob = None
 
@@ -1551,6 +1613,12 @@ class LocalBacktester:
                     pos.metadata["b3_entry_adx"] = getattr(scan, "adx", 0)
                     pos.metadata["b3_atrs_from_ema21"] = getattr(scan, "atrs_from_ema21", 0)
 
+                # v9: Ultra metadata stamping
+                if ultra_signal:
+                    pos.metadata["ultra_ideal_bull"] = ultra_signal.get("ultra_ideal_bull", False)
+                    pos.metadata["ultra_ideal_bear"] = ultra_signal.get("ultra_ideal_bear", False)
+                    pos.metadata["ultra_squeeze_type"] = ultra_signal.get("ultra_squeeze_type", 0)
+
                     # ML collect mode: extract features and log for training
                     if self.ml_mode == "collect" and self._b3_ml_ranker:
                         b3_data = getattr(scan, "b3_data", None)
@@ -1605,6 +1673,11 @@ class LocalBacktester:
         all_ohlcv = self.data_loader.get_all_ohlcv()
         logger.info(f"Pre-computing B3 scores for {len(all_ohlcv)} tickers...")
         self.universe_manager.precompute_b3(all_ohlcv, self._broad_metadata)
+
+        # v9: Pre-compute Squeeze Ultra for all tickers
+        if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+            logger.info(f"Pre-computing Squeeze Ultra for {len(all_ohlcv)} tickers...")
+            self._squeeze_ultra.precompute(all_ohlcv)
 
         # Initialize B3 strategy router (legacy)
         self.squeeze_router = SqueezeStrategyRouter(self.universe_config)
@@ -2051,6 +2124,14 @@ class LocalBacktester:
             self.micro_provider.set_daily_data(orats_data, chain, price)
             micro_signals = self.micro_provider.get_full_microstructure(ticker, price)
             micro_signals["vix"] = vix
+            if self._disable_gex:
+                micro_signals.setdefault("gamma", {})["gamma_regime"] = "NEUTRAL_GAMMA"
+                micro_signals.setdefault("gamma", {})["gex_ratio"] = 0.5
+
+            # v9: Get per-ticker Squeeze Ultra signal
+            ml_ultra = None
+            if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+                ml_ultra = self._squeeze_ultra.get_signal(ticker, date)
 
             # Enter through unified pipeline with ML sizing
             self._check_entries(
@@ -2066,6 +2147,7 @@ class LocalBacktester:
                     "sector": sector,
                     "ml_strategy_routed": strategy_name,
                 },
+                ultra_signal=ml_ultra,
             )
 
             ml_entered_today += 1
@@ -2143,7 +2225,7 @@ class LocalBacktester:
         for ticker, scan in universe.items():
             if scan.is_hardcoded:
                 continue
-            if self._sector_rotation_enabled and allowed_sectors:
+            if self._sector_rotation_enabled and not self._disable_sector and allowed_sectors:
                 if scan.sector not in allowed_sectors:
                     continue
             candidates.append(scan)
@@ -2152,7 +2234,8 @@ class LocalBacktester:
             return
 
         # ── RANK: ML if available, else B3 composite score ──
-        # Sort by abs(b3_score) so both bull AND bear candidates get ranked fairly
+        # v9: Ideal squeeze candidates get priority (sorted to top)
+        # Sort by (not ideal, -abs(b3_score)) so ideal squeezes come first
         if self._b3_ml_ranker and getattr(self._b3_ml_ranker, 'model', None) is not None:
             cand_dicts = [{"b3_data": s.b3_data, "ticker": s.ticker,
                            "sector_rank": self._get_dynamic_sector_rank(s.sector, sector_rankings)}
@@ -2162,7 +2245,13 @@ class LocalBacktester:
             ranked = [ticker_to_scan[d["ticker"]] for d in ranked_dicts
                       if d["ticker"] in ticker_to_scan]
         else:
-            ranked = sorted(candidates, key=lambda s: abs(s.b3_score), reverse=True)
+            ranked = sorted(
+                candidates,
+                key=lambda s: (
+                    not (getattr(s, "ultra_ideal_bull", False) or getattr(s, "ultra_ideal_bear", False)),
+                    -abs(s.b3_score),
+                ),
+            )
 
         # ── ROUTE TOP N THROUGH PROVEN PIPELINE ──
         for scan in ranked[:20]:
@@ -2197,6 +2286,9 @@ class LocalBacktester:
             self.micro_provider.set_daily_data(orats_data, chain, price)
             micro_signals = self.micro_provider.get_full_microstructure(ticker, price)
             micro_signals["vix"] = vix
+            if self._disable_gex:
+                micro_signals.setdefault("gamma", {})["gamma_regime"] = "NEUTRAL_GAMMA"
+                micro_signals.setdefault("gamma", {})["gex_ratio"] = 0.5
 
             # Sector rank for this ticker
             sr_rank = self._get_dynamic_sector_rank(scan.sector, sector_rankings)
@@ -2212,9 +2304,15 @@ class LocalBacktester:
                 squeeze_fired=(scan.squeeze_state in (SqueezeState.FIRING_BULL, SqueezeState.FIRING_BEAR)),
                 momentum=scan.momentum,
                 vix=vix,
+                regime_days=self._regime_days,
             )
             if not strategy_list:
                 continue
+
+            # v9: Get per-ticker Squeeze Ultra signal
+            dyn_ultra = None
+            if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+                dyn_ultra = self._squeeze_ultra.get_signal(ticker, date)
 
             # ── UNIFIED ENTRY: try each routed strategy ──
             entries_before = self.daily_trade_count
@@ -2229,6 +2327,7 @@ class LocalBacktester:
                     sector_rank_override=sr_rank,
                     scan=scan,
                     strategy_override=strategy_name,
+                    ultra_signal=dyn_ultra,
                 )
             if self.daily_trade_count > entries_before:
                 dynamic_today += (self.daily_trade_count - entries_before)
@@ -2679,6 +2778,7 @@ class LocalBacktester:
     # ------------------------------------------------------------------
 
     def _log_trade_open(self, pos, order, date: str) -> None:
+        meta = pos.metadata or {}
         self.trade_log.append({
             "type": "OPEN",
             "date": date,
@@ -2690,6 +2790,9 @@ class LocalBacktester:
             "dte": pos.dte_at_entry,
             "regime": pos.regime_at_entry,
             "reason": order.reason,
+            "ultra_ideal_bull": meta.get("ultra_ideal_bull", False),
+            "ultra_ideal_bear": meta.get("ultra_ideal_bear", False),
+            "ultra_squeeze_type": meta.get("ultra_squeeze_type", 0),
         })
         logger.debug(f"OPEN {pos.position_id}: {pos.strategy_name} ${pos.entry_price:.0f}")
 

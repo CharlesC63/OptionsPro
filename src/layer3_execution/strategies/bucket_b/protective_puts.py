@@ -33,10 +33,14 @@ class ProtectivePutStrategy(BaseStrategy):
             "stop_loss_pct": 0.60,      # Tighter stop (was 0.80 — never triggered)
             "otm_pct": 0.05,            # 5% OTM
             "max_debit_pct": 0.02,      # max 2% of capital per contract
+            "daily_bleed_budget_pct": 0.0020,  # max -0.20% NAV/day in PP premiums
         }
         if config:
             defaults.update(config)
         super().__init__(defaults)
+        # Track daily spend for bleed budget
+        self._daily_spend: float = 0.0
+        self._last_spend_date: str = ""
 
     def _check_microstructure(self, micro: Dict) -> Tuple[bool, str]:
         iv_rank = micro.get("iv", {}).get("iv_rank", 50)
@@ -91,6 +95,24 @@ class ProtectivePutStrategy(BaseStrategy):
         max_debit = capital * self.config["max_debit_pct"]
         if debit * 100 > max_debit:
             return []
+
+        # Daily bleed budget: limit total PP spend per day to avoid premium drain
+        from datetime import datetime
+        today = datetime.now().strftime("%Y-%m-%d")
+        if today != self._last_spend_date:
+            self._daily_spend = 0.0
+            self._last_spend_date = today
+
+        daily_budget = capital * self.config["daily_bleed_budget_pct"]
+        if self._daily_spend + debit * 100 > daily_budget:
+            logger.info(
+                f"PP bleed budget exceeded: spent ${self._daily_spend:.0f} + "
+                f"${debit * 100:.0f} > ${daily_budget:.0f} daily budget"
+            )
+            return []
+
+        # Track spend
+        self._daily_spend += debit * 100
 
         order = TradeOrder(
             strategy_name=self.strategy_name,

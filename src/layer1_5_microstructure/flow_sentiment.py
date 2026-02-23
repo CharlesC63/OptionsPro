@@ -103,6 +103,67 @@ class FlowSentimentAnalyzer:
             ),
         }
 
+    def get_enhanced_flow(self, ticker: str, minutes_back: int = 60) -> Dict:
+        """
+        Get enhanced flow data combining legacy sentiment with real-time alerts.
+
+        Returns all fields from get_flow_signal() plus:
+            alert_count: number of unusual activity alerts in the window
+            total_alert_premium: total $ in unusual alerts
+            sweep_ratio: fraction of alerts that are sweeps
+            bull_bear_ratio: call alert premium / total alert premium
+        """
+        # Legacy sentiment (contract aggregation)
+        base = self.get_flow_signal(ticker)
+
+        # Real-time unusual activity alerts
+        try:
+            alerts = self.uw.get_flow_alerts(ticker, minutes_back=minutes_back)
+        except Exception as e:
+            logger.debug(f"Enhanced flow alerts failed for {ticker}: {e}")
+            alerts = []
+
+        if not alerts:
+            base.update({
+                "alert_count": 0,
+                "total_alert_premium": 0.0,
+                "sweep_ratio": 0.0,
+                "bull_bear_ratio": 0.5,
+            })
+            return base
+
+        alert_count = len(alerts)
+        total_alert_premium = sum(
+            float(a.get("total_premium", 0)) for a in alerts
+        )
+        sweep_alerts = sum(1 for a in alerts if a.get("has_sweep", False))
+        sweep_ratio = sweep_alerts / alert_count if alert_count > 0 else 0.0
+
+        call_premium = sum(
+            float(a.get("total_premium", 0))
+            for a in alerts
+            if a.get("type", "").lower() == "call"
+        )
+        bull_bear_ratio = (
+            call_premium / total_alert_premium
+            if total_alert_premium > 0
+            else 0.5
+        )
+
+        base.update({
+            "alert_count": alert_count,
+            "total_alert_premium": total_alert_premium,
+            "sweep_ratio": round(sweep_ratio, 3),
+            "bull_bear_ratio": round(bull_bear_ratio, 3),
+        })
+
+        logger.info(
+            f"Enhanced flow [{ticker}]: {alert_count} alerts, "
+            f"${total_alert_premium:,.0f} premium, "
+            f"sweep_ratio={sweep_ratio:.2f}, bull/bear={bull_bear_ratio:.2f}"
+        )
+        return base
+
     def get_sector_flow_bias(self) -> Dict:
         """
         Get flow sentiment across sectors for allocation confirmation.

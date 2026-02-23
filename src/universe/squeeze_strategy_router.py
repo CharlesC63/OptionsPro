@@ -96,6 +96,7 @@ class SqueezeStrategyRouter:
     def _route_dynamic_b3(self, scan: ScanResult, regime: str, sector_rank: int = 99) -> List[str]:
         """v3 tiered strategy routing for dynamic tickers.
 
+        v9: Ideal squeeze bull takes priority — bumps to Tier 1.
         v3 gate: scan.v3_setup (stacked EMAs + 5 dots + mom↑ 2d + MACD↑)
         Tiered routing by B3 score + ADX:
           Tier 1: B3 >= 13, ADX >= 25, sector rank <= 2 → leaps_momentum
@@ -107,6 +108,16 @@ class SqueezeStrategyRouter:
         # Only route in bull-ish regimes
         if regime not in ("Bull", "Bull_Volatile", "Recovery"):
             return strategies
+
+        # v9: Ideal squeeze bull — bypass v3_setup gate, bump to Tier 1
+        if scan.ultra_ideal_bull:
+            atrs = scan.atrs_from_ema21
+            if atrs <= self.max_atrs_from_ema21:
+                strategies.append("bull_call_spreads")
+                if scan.b3_score >= self.tier1_b3_min and scan.adx >= self.tier1_adx_min:
+                    strategies.append("leaps_momentum")
+                strategies.append("atm_straddles")
+                return strategies
 
         # v3: Strict setup gate (replaces B3 threshold)
         if not scan.v3_setup:
@@ -135,9 +146,43 @@ class SqueezeStrategyRouter:
 
         return strategies
 
+    @staticmethod
+    def _dedupe(strategies: List[str]) -> List[str]:
+        """Remove duplicate strategy names while preserving order."""
+        seen = set()
+        result = []
+        for s in strategies:
+            if s not in seen:
+                seen.add(s)
+                result.append(s)
+        return result
+
     def _route_hardcoded(self, scan: ScanResult, regime: str) -> List[str]:
-        """Legacy squeeze + regime routing for hardcoded tickers."""
+        """Legacy squeeze + regime routing for hardcoded tickers.
+
+        v9: Ideal squeeze takes priority over legacy SqueezeState routing.
+        """
         strategies = []
+
+        # ---- v9: IDEAL SQUEEZE (Bullish) — highest priority ----
+        if scan.ultra_ideal_bull and regime in ("Bull", "Bull_Volatile", "Recovery"):
+            strategies.append("bull_call_spreads")
+            if scan.ticker in MAG_5:
+                strategies.append("leaps_momentum")
+            strategies.append("atm_straddles")
+            # Include index hedge strategies
+            if scan.ticker in INDEX_ETFS and regime in ("Bull", "Recovery"):
+                strategies.append("value_call_spreads")
+            return self._dedupe(strategies)
+
+        # ---- v9: IDEAL SQUEEZE (Bearish) — highest priority ----
+        if scan.ultra_ideal_bear and regime in ("Bear", "Bear_Mild", "Volatile"):
+            strategies.append("bear_put_spreads")
+            strategies.append("bear_call_spreads")
+            strategies.append("atm_straddles")
+            if scan.ticker in INDEX_ETFS:
+                strategies.append("protective_puts")
+            return self._dedupe(strategies)
 
         # ---- SQUEEZE FIRING (Bullish) ----
         if scan.squeeze_state == SqueezeState.FIRING_BULL:

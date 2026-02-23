@@ -1,0 +1,23 @@
+version: "3.8"
+
+services:
+  optionspro:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: optionspro-bot
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    volumes:
+      - ../data:/app/data
+      - ../models:/app/models
+      - ../results:/app/results
+      - ../logs:/app/logs
+    environment:
+      - TZ=America/New_York
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"

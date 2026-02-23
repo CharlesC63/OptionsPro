@@ -261,28 +261,92 @@ class EntryClassifier:
         else:
             return False, prob, f"ML rejected (P={prob:.3f} < {threshold:.2f})"
 
-    def save(self):
-        """Save trained model + thresholds to disk."""
+    def save(self, train_metrics: Optional[Dict] = None):
+        """Save trained model with version tracking.
+
+        Creates a timestamped versioned copy and updates the manifest.
+        The original model_path always points to the latest version.
+        """
         if not self.is_trained:
             logger.warning("Cannot save untrained model")
             return
 
         self.model_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.model_path, "wb") as f:
-            pickle.dump({
-                "model": self.model,
-                "feature_columns": FEATURE_COLUMNS,
-                "feature_importance": self.feature_importance,
-                "strategy_thresholds": self.strategy_thresholds,
-            }, f)
-        logger.info(f"Model saved to {self.model_path}")
 
-    def load(self) -> bool:
-        """Load model + thresholds from disk. Returns True if successful."""
-        if not self.model_path.exists():
+        # Determine version number from manifest
+        manifest = self._load_manifest()
+        version = manifest.get("next_version", 1)
+        timestamp = pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+        version_tag = f"v{version}_{timestamp}"
+
+        payload = {
+            "model": self.model,
+            "feature_columns": FEATURE_COLUMNS,
+            "feature_importance": self.feature_importance,
+            "strategy_thresholds": self.strategy_thresholds,
+            "version": version,
+            "version_tag": version_tag,
+            "trained_at": pd.Timestamp.now().isoformat(),
+            "train_metrics": train_metrics or {},
+            "feature_schema_version": 2,
+        }
+
+        # Save versioned copy
+        versioned_path = self.model_path.parent / f"entry_classifier_{version_tag}.pkl"
+        with open(versioned_path, "wb") as f:
+            pickle.dump(payload, f)
+
+        # Save to standard path (latest)
+        with open(self.model_path, "wb") as f:
+            pickle.dump(payload, f)
+
+        # Update manifest
+        manifest["current"] = version_tag
+        manifest["current_path"] = str(versioned_path)
+        if "previous" not in manifest:
+            manifest["previous"] = None
+        if manifest.get("current") and manifest["current"] != version_tag:
+            manifest["previous"] = manifest["current"]
+        manifest["next_version"] = version + 1
+        manifest.setdefault("history", []).append({
+            "version_tag": version_tag,
+            "path": str(versioned_path),
+            "trained_at": pd.Timestamp.now().isoformat(),
+            "metrics_summary": {
+                k: v for k, v in (train_metrics or {}).items()
+                if isinstance(v, (int, float))
+            },
+        })
+        # Keep last 20 entries in history
+        manifest["history"] = manifest["history"][-20:]
+        self._save_manifest(manifest)
+
+        logger.info(f"Model saved: {version_tag} → {self.model_path}")
+
+    def load(self, version_tag: str = None) -> bool:
+        """Load model from disk. If version_tag specified, loads that version.
+
+        Returns True if successful.
+        """
+        if version_tag:
+            # Load specific version
+            manifest = self._load_manifest()
+            target = None
+            for entry in manifest.get("history", []):
+                if entry["version_tag"] == version_tag:
+                    target = entry["path"]
+                    break
+            if not target or not Path(target).exists():
+                logger.warning(f"Version {version_tag} not found")
+                return False
+            load_path = Path(target)
+        else:
+            load_path = self.model_path
+
+        if not load_path.exists():
             return False
         try:
-            with open(self.model_path, "rb") as f:
+            with open(load_path, "rb") as f:
                 data = pickle.load(f)
             self.model = data["model"]
             self.feature_importance = data.get("feature_importance")
@@ -290,11 +354,64 @@ class EntryClassifier:
                 "strategy_thresholds", dict(DEFAULT_STRATEGY_THRESHOLDS)
             )
             self.is_trained = True
-            logger.info(f"Model loaded from {self.model_path}")
+            vtag = data.get("version_tag", "unknown")
+            logger.info(f"Model loaded: {vtag} from {load_path}")
             return True
         except Exception as e:
             logger.warning(f"Failed to load model: {e}")
             return False
+
+    def rollback(self) -> bool:
+        """Roll back to the previous model version.
+
+        Returns True if rollback succeeded.
+        """
+        manifest = self._load_manifest()
+        prev = manifest.get("previous")
+        if not prev:
+            logger.warning("No previous version to roll back to")
+            return False
+
+        # Find previous version path
+        prev_path = None
+        for entry in manifest.get("history", []):
+            if entry["version_tag"] == prev:
+                prev_path = entry["path"]
+                break
+
+        if not prev_path or not Path(prev_path).exists():
+            logger.warning(f"Previous version {prev} file not found")
+            return False
+
+        # Load previous version
+        success = self.load(version_tag=prev)
+        if success:
+            # Copy previous version to standard path
+            import shutil
+            shutil.copy2(prev_path, self.model_path)
+            manifest["current"] = prev
+            manifest["previous"] = None  # Only one rollback deep
+            self._save_manifest(manifest)
+            logger.info(f"Rolled back to {prev}")
+        return success
+
+    def _load_manifest(self) -> Dict:
+        """Load model manifest from JSON."""
+        manifest_path = self.model_path.parent / "model_manifest.json"
+        if manifest_path.exists():
+            try:
+                with open(manifest_path) as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {"next_version": 1, "history": []}
+
+    def _save_manifest(self, manifest: Dict) -> None:
+        """Save model manifest to JSON."""
+        manifest_path = self.model_path.parent / "model_manifest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(manifest_path, "w") as f:
+            json.dump(manifest, f, indent=2, default=str)
 
 
 def walk_forward_train(

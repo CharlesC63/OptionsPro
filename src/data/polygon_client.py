@@ -57,7 +57,7 @@ class PolygonClient:
             raise ValueError(
                 "Polygon API key not found. Set POLYGON_API_KEY env var or .env file."
             )
-        self.client = RESTClient(api_key=key)
+        self.client = RESTClient(api_key=key, request_timeout=120)
         self._limiter = RateLimiter(calls_per_minute)
 
     # ==================================================================
@@ -188,6 +188,112 @@ class PolygonClient:
 
     # ==================================================================
     # OPTION DAILY BARS
+    # ==================================================================
+
+    # ==================================================================
+    # OPTION CHAIN SNAPSHOT (LIVE)
+    # ==================================================================
+
+    def get_option_chain_snapshot(
+        self,
+        underlying: str,
+        expiration_gte: str = None,
+        expiration_lte: str = None,
+        strike_gte: float = None,
+        strike_lte: float = None,
+    ) -> pd.DataFrame:
+        """Get real-time option chain snapshot with Greeks, IV, bid/ask.
+
+        Uses Polygon's snapshot endpoint which returns current market data
+        for all contracts matching the filter criteria.
+
+        Args:
+            underlying: Underlying ticker (e.g. "SPY")
+            expiration_gte: Min expiration date "YYYY-MM-DD"
+            expiration_lte: Max expiration date "YYYY-MM-DD"
+            strike_gte: Min strike price
+            strike_lte: Max strike price
+
+        Returns:
+            DataFrame matching the live chain schema:
+            [symbol, underlying, strike, expiration, option_type,
+             bid, ask, mid, volume, open_interest, iv, delta, gamma,
+             theta, vega, dte]
+        """
+        params = {}
+        if expiration_gte:
+            params["expiration_date.gte"] = expiration_gte
+        if expiration_lte:
+            params["expiration_date.lte"] = expiration_lte
+        if strike_gte is not None:
+            params["strike_price.gte"] = strike_gte
+        if strike_lte is not None:
+            params["strike_price.lte"] = strike_lte
+
+        self._limiter.wait()
+        try:
+            snapshots = list(
+                self.client.list_snapshot_options_chain(
+                    underlying, params=params
+                )
+            )
+        except Exception as e:
+            logger.error(f"Polygon snapshot failed for {underlying}: {e}")
+            return pd.DataFrame()
+
+        if not snapshots:
+            logger.warning(f"No snapshot data for {underlying}")
+            return pd.DataFrame()
+
+        today = datetime.now()
+        rows = []
+        for snap in snapshots:
+            details = snap.details
+            if not details:
+                continue
+
+            quote = snap.last_quote
+            greeks = snap.greeks
+            day = snap.day
+
+            exp_str = details.expiration_date or ""
+            try:
+                exp_date = datetime.strptime(exp_str, "%Y-%m-%d")
+                dte = (exp_date - today).days
+            except (ValueError, TypeError):
+                dte = 0
+
+            bid = quote.bid if quote else 0
+            ask = quote.ask if quote else 0
+            mid = quote.midpoint if (quote and quote.midpoint) else (bid + ask) / 2
+
+            rows.append({
+                "symbol": details.ticker or "",
+                "underlying": underlying,
+                "strike": details.strike_price or 0,
+                "expiration": exp_str,
+                "option_type": (details.contract_type or "call").lower(),
+                "bid": bid or 0,
+                "ask": ask or 0,
+                "mid": mid or 0,
+                "volume": day.volume if day else 0,
+                "open_interest": snap.open_interest or 0,
+                "iv": snap.implied_volatility or 0,
+                "delta": greeks.delta if greeks else 0,
+                "gamma": greeks.gamma if greeks else 0,
+                "theta": greeks.theta if greeks else 0,
+                "vega": greeks.vega if greeks else 0,
+                "dte": dte,
+            })
+
+        df = pd.DataFrame(rows)
+        logger.info(
+            f"Polygon snapshot: {underlying} — {len(df)} contracts"
+        )
+        return df
+
+    # ==================================================================
+    # OPTION DAILY BARS (HISTORICAL)
     # ==================================================================
 
     def fetch_option_bars(

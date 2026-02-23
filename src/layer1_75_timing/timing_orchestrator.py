@@ -24,6 +24,15 @@ class TimingOrchestrator:
     incorporating squeeze state, ADX/volume, and microstructure context.
     """
 
+    # v9: Strategy sets for Squeeze Ultra boost
+    BULL_BOOST_STRATEGIES = {
+        "long_calls", "bull_call_spreads", "leaps_momentum", "atm_straddles",
+    }
+    BEAR_BOOST_STRATEGIES = {
+        "long_puts", "bear_put_spreads", "bear_call_spreads",
+        "protective_puts", "atm_straddles",
+    }
+
     def __init__(self, config_path: str = "config/timing_indicators_config.yaml"):
         with open(config_path, "r") as f:
             self.config = yaml.safe_load(f)
@@ -33,12 +42,17 @@ class TimingOrchestrator:
         self.strategy_rules = self.config["timing_orchestrator"]["strategies"]
         self.features = self.config["features"]
 
+        # v9: Squeeze Ultra config
+        self.ultra_cfg = self.config.get("squeeze_ultra", {})
+        self._ultra_enabled = self.ultra_cfg.get("enabled", False)
+
     def evaluate_entry(
         self,
         strategy_name: str,
         squeeze_signal: Dict,
         adx_signal: Dict,
         microstructure: Optional[Dict] = None,
+        ultra_signal: Optional[Dict] = None,
     ) -> Dict:
         """
         Evaluate whether entry timing is approved for a specific strategy.
@@ -48,6 +62,7 @@ class TimingOrchestrator:
             squeeze_signal: output from TTMSqueeze.get_signal()
             adx_signal: output from ADXVolumeFilter.get_signal()
             microstructure: optional output from MicrostructureOrchestrator
+            ultra_signal: optional output from SqueezeUltra (v9)
 
         Returns:
             entry_approved: bool
@@ -237,16 +252,34 @@ class TimingOrchestrator:
                     f"Positive gamma required, got {gamma.get('gamma_regime')}"
                 )
 
+        # --- v9: Squeeze Ultra confidence boost/penalty ---
+        ultra_boost = 0.0
+        if self._ultra_enabled and ultra_signal:
+            boost_cfg = self.ultra_cfg.get("boost", {})
+            if ultra_signal.get("ultra_ideal_bull") and strategy_name in self.BULL_BOOST_STRATEGIES:
+                ultra_boost = boost_cfg.get("confidence_add", 0.12)
+                checks["ultra_ideal_bull"] = True
+            elif ultra_signal.get("ultra_ideal_bear") and strategy_name in self.BEAR_BOOST_STRATEGIES:
+                ultra_boost = boost_cfg.get("confidence_add", 0.12)
+                checks["ultra_ideal_bear"] = True
+            elif ultra_signal.get("ultra_squeeze_on", False):
+                pass  # squeeze on but not ideal: no boost, no penalty
+            else:
+                ultra_boost = boost_cfg.get("no_squeeze_confidence_penalty", -0.05)
+
         # --- Final decision ---
         all_hard_checks_pass = all(
             v for k, v in checks.items()
-            if k not in ("squeeze_fire", "prefer_squeeze")  # soft gates, not hard requirements
+            if k not in ("squeeze_fire", "prefer_squeeze", "ultra_ideal_bull", "ultra_ideal_bear")
         )
 
         if confidence_factors:
             avg_confidence = sum(confidence_factors) / len(confidence_factors)
         else:
             avg_confidence = 0.65
+
+        # Apply Ultra boost after averaging
+        avg_confidence += ultra_boost
 
         entry_approved = all_hard_checks_pass and avg_confidence >= min_confidence
 

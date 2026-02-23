@@ -47,6 +47,9 @@ class MarketDataBuilder:
 
         # SPY price data via yfinance (reliable for daily bars)
         spy = yf.download("SPY", start=start, end=end, progress=False)
+        # yfinance may return MultiIndex columns — flatten
+        if isinstance(spy.columns, pd.MultiIndex):
+            spy.columns = spy.columns.get_level_values(0)
         spy = spy[["Close"]].rename(columns={"Close": "spy_close"})
         spy["spy_returns"] = spy["spy_close"].pct_change()
         spy["realized_vol_21d"] = spy["spy_returns"].rolling(21).std() * np.sqrt(252)
@@ -83,6 +86,8 @@ class MarketDataBuilder:
         for etf in etfs:
             try:
                 df = yf.download(etf, start=start, end=end, progress=False)
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
                 df["returns"] = df["Close"].pct_change()
                 sector_data[etf] = df
                 logger.info(f"Fetched {len(df)} bars for {etf}")

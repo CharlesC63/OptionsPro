@@ -1,0 +1,28 @@
+[Unit]
+Description=OptionsPro Trading Bot
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=ubuntu
+WorkingDirectory=/home/ubuntu/OptionsPro
+Environment="PATH=/home/ubuntu/OptionsPro/venv/bin:/usr/local/bin:/usr/bin"
+EnvironmentFile=/home/ubuntu/OptionsPro/.env
+ExecStart=/home/ubuntu/OptionsPro/venv/bin/python main.py
+Restart=on-failure
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+# Watchdog: bot pings every 5 min, kill + restart if 15 min with no ping
+# (morning routine OHLCV download for 1000+ tickers can take 10+ min)
+WatchdogSec=900
+NotifyAccess=main
+
+# Safety limits
+MemoryMax=4G
+CPUQuota=150%
+
+[Install]
+WantedBy=multi-user.target

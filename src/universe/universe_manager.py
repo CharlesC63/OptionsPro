@@ -19,6 +19,7 @@ from enum import Enum
 from typing import Dict, List, Optional
 
 from src.universe.b3_score import B3ScoreCalculator, B3Result
+from src.layer1_75_timing.squeeze_ultra import SqueezeUltra
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,15 @@ class ScanResult:
     sq_mom_up_2d: bool = False      # Squeeze momentum rising 2+ days
     sq_mom_down_2d: bool = False    # Squeeze momentum falling 2+ days
     macd_increasing: bool = False   # MACD histogram rising
+
+    # v9 Squeeze Ultra fields
+    ultra_squeeze_type: int = 0         # 0=none, 1=low, 2=mid, 3=high
+    ultra_ideal_bull: bool = False      # Bullish ideal squeeze
+    ultra_ideal_bear: bool = False      # Bearish ideal squeeze
+    ultra_momentum: float = 0.0        # Ultra momentum (linreg)
+    ultra_momentum_slope: float = 0.0  # Ultra momentum acceleration
+    ultra_squeeze_bars: int = 0        # Ultra consecutive squeeze bars
+    ultra_fired: bool = False          # Ultra squeeze fired (ON→OFF)
 
 
 class UniverseManager:
@@ -137,6 +147,11 @@ class UniverseManager:
         self.nK_mid = sq_cfg.get("nK_mid", 1.5)
         self.nK_low = sq_cfg.get("nK_low", 2.0)
 
+        # v9: Squeeze Ultra engine
+        ultra_cfg = config.get("squeeze_ultra", {})
+        self._ultra_enabled = ultra_cfg.get("enabled", False)
+        self.squeeze_ultra = SqueezeUltra(ultra_cfg) if self._ultra_enabled else None
+
         self._precomputed = False
 
     def precompute_b3(
@@ -149,6 +164,9 @@ class UniverseManager:
         Called once — subsequent scan_universe() calls are O(1) lookups.
         """
         self.b3_calculator.precompute(all_ohlcv, metadata)
+        # v9: Pre-compute Squeeze Ultra alongside B3
+        if self.squeeze_ultra is not None:
+            self.squeeze_ultra.precompute(all_ohlcv)
         self._precomputed = True
         self._metadata = metadata
 
@@ -239,6 +257,13 @@ class UniverseManager:
             ohlcv = all_ohlcv.get(ticker)
             iv_rank = self._compute_iv_rank_proxy(ohlcv, date) if ohlcv is not None else 50.0
 
+            # v9: Squeeze Ultra lookup
+            ultra = (
+                self.squeeze_ultra.get_signal(ticker, date)
+                if self.squeeze_ultra is not None
+                else SqueezeUltra.default_signal()
+            )
+
             return ScanResult(
                 ticker=ticker,
                 squeeze_state=squeeze_state,
@@ -272,6 +297,14 @@ class UniverseManager:
                 sq_mom_up_2d=b3_data.get("sq_mom_up_2d", False),
                 sq_mom_down_2d=b3_data.get("sq_mom_down_2d", False),
                 macd_increasing=b3_data.get("macd_increasing", False),
+                # v9: Squeeze Ultra fields
+                ultra_squeeze_type=ultra.get("ultra_squeeze_type", 0),
+                ultra_ideal_bull=ultra.get("ultra_ideal_bull", False),
+                ultra_ideal_bear=ultra.get("ultra_ideal_bear", False),
+                ultra_momentum=ultra.get("ultra_momentum", 0.0),
+                ultra_momentum_slope=ultra.get("ultra_momentum_slope", 0.0),
+                ultra_squeeze_bars=ultra.get("ultra_squeeze_bars", 0),
+                ultra_fired=ultra.get("ultra_fired", False),
             )
         except Exception as e:
             logger.debug(f"B3 analysis failed for {ticker}: {e}")
@@ -304,10 +337,11 @@ class UniverseManager:
         if df is None:
             return 0
         dt = pd.Timestamp(date)
-        mask = df.index <= dt
+        idx = df.index.tz_localize(None) if df.index.tz is not None else df.index
+        mask = idx <= dt
         if not mask.any():
             return 0
-        subset = df.loc[mask]
+        subset = df.iloc[mask.values] if hasattr(mask, 'values') else df.loc[mask]
         if "squeeze" not in subset.columns:
             return 0
 
@@ -354,7 +388,10 @@ class UniverseManager:
         try:
             dt = pd.Timestamp(date)
             close_col = "close" if "close" in ohlcv.columns else "Close"
-            hist = ohlcv.loc[:dt][close_col].values.astype(float)
+            ohlcv_idx = ohlcv.copy()
+            if ohlcv_idx.index.tz is not None:
+                ohlcv_idx.index = ohlcv_idx.index.tz_localize(None)
+            hist = ohlcv_idx.loc[:dt][close_col].values.astype(float)
 
             if len(hist) < long_window + short_window:
                 return 50.0

@@ -1,8 +1,11 @@
 """
 Options Data Module — Chain Retrieval and Formatting
 
-Retrieves option chains from Databento (primary) with yfinance fallback,
-normalizes the data into a standard schema for downstream consumption.
+Primary:  Polygon.io snapshot (real-time Greeks, IV, bid/ask)
+Fallback: yfinance option_chain (delayed, but still functional)
+
+Chain data is cached intraday and refreshed every 15 minutes to reduce
+API calls while keeping pricing reasonably fresh.
 """
 
 import pandas as pd
@@ -10,29 +13,37 @@ import numpy as np
 import yfinance as yf
 from datetime import datetime, timedelta
 import logging
-from typing import Optional
-
-from src.data.databento_client import DatabentoClient
+import time
+from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+# Intraday cache: (timestamp, DataFrame) per underlying
+_chain_cache: Dict[str, tuple] = {}
+_CACHE_TTL_SECONDS = 900  # 15 minutes
+
 
 class OptionsDataProvider:
-    """Provides normalized option chain data."""
+    """Provides normalized option chain data from Polygon (primary) or yfinance (fallback)."""
 
     def __init__(self):
+        self._use_polygon = False
+        self._polygon = None
+
         try:
-            self.databento = DatabentoClient()
-            self._use_databento = True
+            from src.data.polygon_client import PolygonClient
+            self._polygon = PolygonClient()
+            self._use_polygon = True
+            logger.info("OptionsDataProvider: Polygon initialized (primary)")
         except Exception as e:
-            logger.warning(f"Databento unavailable ({e}), falling back to yfinance")
-            self._use_databento = False
+            logger.warning(f"Polygon unavailable ({e}), using yfinance only")
 
     def get_chain(
         self,
         underlying: str,
         dte_min: int = 7,
         dte_max: int = 60,
+        force_refresh: bool = False,
     ) -> pd.DataFrame:
         """
         Get option chain filtered by DTE range.
@@ -42,32 +53,95 @@ class OptionsDataProvider:
             bid, ask, mid, volume, open_interest, iv, delta, gamma,
             theta, vega, dte
         """
-        if self._use_databento:
-            return self._chain_from_databento(underlying, dte_min, dte_max)
-        return self._chain_from_yfinance(underlying, dte_min, dte_max)
+        cache_key = f"{underlying}_{dte_min}_{dte_max}"
 
-    def _chain_from_databento(
+        # Check intraday cache
+        if not force_refresh and cache_key in _chain_cache:
+            cached_time, cached_df = _chain_cache[cache_key]
+            age = time.time() - cached_time
+            if age < _CACHE_TTL_SECONDS and not cached_df.empty:
+                logger.debug(f"Chain cache hit for {underlying} (age {age:.0f}s)")
+                return cached_df
+
+        # Try Polygon first
+        chain = pd.DataFrame()
+        if self._use_polygon:
+            try:
+                chain = self._chain_from_polygon(underlying, dte_min, dte_max)
+            except Exception as e:
+                logger.warning(f"Polygon chain failed for {underlying}: {e}")
+
+        # Fallback to yfinance
+        if chain.empty:
+            try:
+                chain = self._chain_from_yfinance(underlying, dte_min, dte_max)
+            except Exception as e:
+                logger.error(f"yfinance chain also failed for {underlying}: {e}")
+                return pd.DataFrame()
+
+        # Cache result
+        if not chain.empty:
+            _chain_cache[cache_key] = (time.time(), chain)
+
+        return chain
+
+    def get_iv_rank(self, underlying: str, current_iv: float = None) -> float:
+        """
+        Get IV rank for underlying (percentile of current IV vs 252-day history).
+
+        Uses Polygon chain ATM IV if available, falls back to provided current_iv.
+        """
+        if current_iv is None and self._use_polygon:
+            # Get current ATM IV from snapshot
+            chain = self.get_chain(underlying, dte_min=20, dte_max=50)
+            if not chain.empty:
+                # ATM calls with reasonable IV
+                atm = chain[
+                    (chain["option_type"] == "call")
+                    & (chain["iv"] > 0.01)
+                ]
+                if not atm.empty:
+                    # Find nearest to ATM
+                    spot = atm["strike"].median()  # Rough ATM estimate
+                    atm["moneyness"] = abs(atm["strike"] / spot - 1)
+                    closest = atm.nsmallest(3, "moneyness")
+                    current_iv = closest["iv"].mean()
+
+        if current_iv is None:
+            return 50.0  # Default if no data
+
+        # 252-day historical IV would need a stored history
+        # For now, return a rough percentile based on typical ranges
+        # This will be replaced by proper rolling percentile in Phase 6.3 drift detection
+        return min(max(current_iv * 100, 0), 100)
+
+    def _chain_from_polygon(
         self, underlying: str, dte_min: int, dte_max: int
     ) -> pd.DataFrame:
-        """Fetch and normalize chain from Databento OPRA."""
+        """Fetch real-time chain from Polygon snapshot endpoint."""
         today = datetime.now()
-        start = today.strftime("%Y-%m-%d")
-        end = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+        exp_min = (today + timedelta(days=dte_min)).strftime("%Y-%m-%d")
+        exp_max = (today + timedelta(days=dte_max)).strftime("%Y-%m-%d")
 
-        df = self.databento.fetch_options_chain(underlying, start, end)
+        df = self._polygon.get_option_chain_snapshot(
+            underlying,
+            expiration_gte=exp_min,
+            expiration_lte=exp_max,
+        )
+
         if df.empty:
-            logger.warning(f"No Databento chain for {underlying}, trying yfinance")
-            return self._chain_from_yfinance(underlying, dte_min, dte_max)
+            return df
 
-        # Validate required columns before normalization
-        if "expiration" not in df.columns:
-            logger.warning(f"No expiration column in Databento chain for {underlying}, trying yfinance")
-            return self._chain_from_yfinance(underlying, dte_min, dte_max)
+        # Filter: remove contracts with zero bid AND zero ask (illiquid)
+        df = df[(df["bid"] > 0) | (df["ask"] > 0)]
 
-        df["expiration"] = pd.to_datetime(df["expiration"], errors="coerce")
-        df = df.dropna(subset=["expiration"])
-        df["dte"] = (df["expiration"] - pd.Timestamp(today)).dt.days
-        df = df[(df["dte"] >= dte_min) & (df["dte"] <= dte_max)]
+        # Filter: remove unreasonable IV
+        df = df[df["iv"] >= 0]
+
+        logger.info(
+            f"Polygon chain: {underlying} — {len(df)} contracts "
+            f"[DTE {dte_min}-{dte_max}]"
+        )
         return df
 
     def _chain_from_yfinance(
@@ -111,7 +185,7 @@ class OptionsDataProvider:
             return pd.DataFrame()
 
         result = pd.concat(chains, ignore_index=True)
-        logger.info(f"Fetched {len(result)} contracts for {underlying}")
+        logger.info(f"yfinance chain: {underlying} — {len(result)} contracts")
         return result
 
     def find_strike_by_delta(

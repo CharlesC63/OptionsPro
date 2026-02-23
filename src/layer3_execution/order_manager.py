@@ -92,10 +92,14 @@ class OrderManager:
 
         leg = order.legs[0]
         side = OrderSide.BUY if leg["action"] == "BUY" else OrderSide.SELL
+        # Strip Polygon "O:" prefix — Alpaca uses bare OCC symbols
+        symbol = leg["symbol"]
+        if symbol.startswith("O:"):
+            symbol = symbol[2:]
 
         if order.order_type == "limit" and order.limit_price:
             req = LimitOrderRequest(
-                symbol=leg["symbol"],
+                symbol=symbol,
                 qty=leg["quantity"],
                 side=side,
                 time_in_force=TimeInForce.DAY,
@@ -103,7 +107,7 @@ class OrderManager:
             )
         else:
             req = MarketOrderRequest(
-                symbol=leg["symbol"],
+                symbol=symbol,
                 qty=leg["quantity"],
                 side=side,
                 time_in_force=TimeInForce.DAY,
@@ -113,43 +117,74 @@ class OrderManager:
 
     def _submit_multi_leg(self, order: TradeOrder):
         """
-        Submit a multi-leg options order.
+        Submit a multi-leg options order using Alpaca's native MLEG order class.
 
-        Submits ALL legs individually and tracks them together.
-        If any leg fails, cancels all previously submitted legs.
+        All legs are submitted atomically as a single spread order,
+        ensuring the short leg is recognized as covered.
         """
+        from alpaca.trading.requests import (
+            LimitOrderRequest,
+            MarketOrderRequest,
+            OptionLegRequest,
+        )
+        from alpaca.trading.enums import (
+            OrderClass,
+            OrderSide,
+            TimeInForce,
+            PositionIntent,
+        )
+
         logger.info(
             f"Multi-leg order: {len(order.legs)} legs, "
             f"{order.order_type} @ ${order.limit_price}"
         )
 
-        submitted_legs = []
-        for i, leg in enumerate(order.legs):
-            try:
-                leg_order = self._submit_single_leg(
-                    TradeOrder(
-                        strategy_name=order.strategy_name,
-                        underlying=order.underlying,
-                        legs=[leg],
-                        order_type="limit" if order.limit_price else "market",
-                        limit_price=order.limit_price,
-                        bucket=order.bucket,
-                        dte=order.dte,
-                    )
-                )
-                submitted_legs.append(leg_order)
-            except Exception as e:
-                logger.error(
-                    f"Multi-leg order leg {i+1}/{len(order.legs)} failed: {e}. "
-                    f"Cancelling {len(submitted_legs)} previously submitted legs."
-                )
-                self._cancel_submitted_legs(submitted_legs)
-                raise
+        # Build OptionLegRequest for each leg
+        alpaca_legs = []
+        # Use first leg's quantity as the spread quantity
+        spread_qty = order.legs[0].get("quantity", 1)
 
-        # Track all leg order IDs together for fill reconciliation
-        primary_id = str(submitted_legs[0].id)
-        self._multi_leg_orders[primary_id] = [str(o.id) for o in submitted_legs]
-        return submitted_legs[0]
+        for leg in order.legs:
+            symbol = leg["symbol"]
+            if symbol.startswith("O:"):
+                symbol = symbol[2:]
+
+            side = OrderSide.BUY if leg["action"] == "BUY" else OrderSide.SELL
+            position_intent = (
+                PositionIntent.BUY_TO_OPEN
+                if leg["action"] == "BUY"
+                else PositionIntent.SELL_TO_OPEN
+            )
+            # ratio_qty: ratio relative to spread_qty (usually 1 for standard spreads)
+            ratio_qty = leg.get("quantity", 1) / spread_qty if spread_qty else 1
+
+            alpaca_legs.append(
+                OptionLegRequest(
+                    symbol=symbol,
+                    ratio_qty=ratio_qty,
+                    side=side,
+                    position_intent=position_intent,
+                )
+            )
+
+        # Submit as atomic multi-leg order
+        if order.order_type == "limit" and order.limit_price is not None:
+            req = LimitOrderRequest(
+                qty=spread_qty,
+                time_in_force=TimeInForce.DAY,
+                limit_price=order.limit_price,
+                order_class=OrderClass.MLEG,
+                legs=alpaca_legs,
+            )
+        else:
+            req = MarketOrderRequest(
+                qty=spread_qty,
+                time_in_force=TimeInForce.DAY,
+                order_class=OrderClass.MLEG,
+                legs=alpaca_legs,
+            )
+
+        return self.broker.submit_order(req)
 
     def _cancel_submitted_legs(self, submitted_legs: list) -> None:
         """Cancel all submitted legs when a multi-leg order partially fails."""
@@ -274,6 +309,19 @@ class OrderManager:
         except Exception as e:
             logger.error(f"Cancel failed: {e}")
             return False
+
+    def cancel_all_pending(self) -> int:
+        """Cancel all pending/submitted orders. Returns count of orders cancelled."""
+        cancelled = 0
+        for managed in list(self.submitted_orders):
+            if self.cancel_order(managed):
+                cancelled += 1
+        for managed in list(self.pending_orders):
+            managed.status = "cancelled"
+            cancelled += 1
+        self.pending_orders.clear()
+        logger.info(f"cancel_all_pending: cancelled {cancelled} orders")
+        return cancelled
 
     def get_summary(self) -> Dict:
         """Get order manager status summary."""

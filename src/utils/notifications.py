@@ -25,10 +25,13 @@ class NotificationManager:
         self.twilio_to = os.getenv("TWILIO_TO_NUMBER")
         self.sns_topic_arn = os.getenv("SNS_TOPIC_ARN")
         self.slack_webhook = os.getenv("SLACK_WEBHOOK_URL")
+        self.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
+        self.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID")
         self._enabled = bool(
             os.getenv("TWILIO_ACCOUNT_SID")
             or os.getenv("SNS_TOPIC_ARN")
             or self.slack_webhook
+            or self.telegram_token
         )
 
     def _get_twilio(self):
@@ -55,6 +58,7 @@ class NotificationManager:
         via_sms: bool = True,
         via_sns: bool = True,
         via_slack: bool = True,
+        via_telegram: bool = True,
     ) -> bool:
         """
         Send an alert notification.
@@ -65,6 +69,7 @@ class NotificationManager:
             via_sms: Send via Twilio SMS
             via_sns: Send via AWS SNS
             via_slack: Send via Slack webhook
+            via_telegram: Send via Telegram Bot
 
         Returns:
             True if at least one delivery succeeded
@@ -85,6 +90,9 @@ class NotificationManager:
 
         if via_slack:
             success = self._send_slack(full_message, level) or success
+
+        if via_telegram:
+            success = self._send_telegram(full_message, level) or success
 
         return success
 
@@ -122,6 +130,36 @@ class NotificationManager:
             return True
         except Exception as e:
             logger.error(f"SNS failed: {e}")
+            return False
+
+    def _send_telegram(self, message: str, level: str) -> bool:
+        """Send message via Telegram Bot API."""
+        if not self.telegram_token or not self.telegram_chat_id:
+            return False
+
+        emoji = {"INFO": "\u2139\ufe0f", "WARNING": "\u26a0\ufe0f", "CRITICAL": "\ud83d\udea8"}.get(level, "")
+        text = f"{emoji} {message}" if emoji else message
+
+        try:
+            import requests
+            resp = requests.post(
+                f"https://api.telegram.org/bot{self.telegram_token}/sendMessage",
+                json={
+                    "chat_id": self.telegram_chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                logger.info(f"Telegram sent: {message[:80]}...")
+                return True
+            else:
+                logger.warning(f"Telegram API returned {resp.status_code}: {resp.text[:100]}")
+                return False
+        except Exception as e:
+            logger.error(f"Telegram failed: {e}")
             return False
 
     def _send_slack(self, message: str, level: str) -> bool:

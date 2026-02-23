@@ -137,3 +137,42 @@ features:
   enable_event_calendar: true
   log_all_timing_decisions: true
   log_rejected_entries: true
+
+# ═══════════════════════════════════════════════════════════════
+# Squeeze Ultra — Ideal Squeeze Detection (v9)
+# ═══════════════════════════════════════════════════════════════
+squeeze_ultra:
+  enabled: true
+  length_daily: 21
+  bb_mult: 2.0
+  kc_mults: [1.0, 1.5, 2.0]
+  ema_periods: [8, 13, 21]
+  ideal_requires_mid: true       # Ideal squeeze requires squeeze_type == MID (level 2)
+  momentum_linreg_length: 20
+  momentum_slope_bars: 3
+  boost:
+    confidence_add: 0.12
+    size_multiplier_ideal: 1.15
+    size_multiplier_nonideal: 0.90
+    no_squeeze_confidence_penalty: -0.05
+  bull_boost_strategies:
+    - long_calls
+    - bull_call_spreads
+    - leaps_momentum
+    - atm_straddles
+  bear_boost_strategies:
+    - long_puts
+    - bear_put_spreads
+    - bear_call_spreads
+    - protective_puts
+    - atm_straddles
+
+intraday_confirmation:
+  enabled: false               # Off by default for backtest safety
+  time_et: "10:15"
+  interval_minutes: 15
+  lookback_bars: 3
+  squeeze_length: 13
+  mode: "boost_only"           # boost_only | hard_gate
+  boost_aligned: 0.05
+  penalty_misaligned: -0.03

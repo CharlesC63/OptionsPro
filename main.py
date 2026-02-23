@@ -28,9 +28,6 @@ from src.data.options_data import OptionsDataProvider
 from src.data.data_cache import DataCache
 from src.layer1_regime.hmm_detector import HMMRegimeDetector
 from src.layer1_regime.regime_classifier import EnsembleRegimeClassifier
-from src.layer1_75_timing.timing_orchestrator import TimingOrchestrator
-from src.layer1_75_timing.ttm_squeeze import TTMSqueeze
-from src.layer1_75_timing.adx_volume_filter import ADXVolumeFilter
 from src.layer2_allocation.sector_rotator import SectorRotator
 from src.layer2_allocation.portfolio_builder import PortfolioBuilder
 from src.layer3_execution.strategy_selector import StrategySelector
@@ -41,6 +38,7 @@ from src.risk.portfolio_greeks import GreeksMonitor
 from src.risk.drawdown_monitor import DrawdownMonitor
 from src.risk.circuit_breakers import CircuitBreakers
 from src.utils.notifications import NotificationManager
+from src.utils.state_manager import StateManager
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +130,6 @@ class LiveTradingBot:
             self.microstructure = None
             self.degraded_providers.append("MICROSTRUCTURE")
 
-        self.timing = TimingOrchestrator()
-        self.squeeze = TTMSqueeze()
-        self.adx_vol = ADXVolumeFilter()
         self.sector_rotator = SectorRotator()
         self.portfolio_builder = PortfolioBuilder()
         self.strategy_selector = StrategySelector()
@@ -153,6 +148,11 @@ class LiveTradingBot:
         self.notifications = NotificationManager()
         self.db = None  # Lazy-init on first use [H1: no module-level DB import]
 
+        # --- State Manager (crash recovery + heartbeat) ---
+        self.state_manager = StateManager()
+        self.state_manager.load()
+        self._last_heartbeat = None
+
         # --- Broker ---
         self.broker = None
         self._init_broker(paper_trading)
@@ -170,14 +170,11 @@ class LiveTradingBot:
         self._last_morning = None
         self._last_intraday = None
         self._last_eod = None
+        self._last_status_update = None
 
-        # --- ML Components (graceful degradation) ---
-        self._entry_classifier = None
-        self._feature_extractor = None
-        self._ohlcv_cache = {}          # {ticker: DataFrame} for feature computation
+        # --- OHLCV Cache (used by dynamic universe, B3 scoring, Squeeze Ultra) ---
+        self._ohlcv_cache = {}
         self._feature_cache_date = None
-        self._regime_history_list = []  # [(date, regime, confidence)]
-        self._load_ml_components()
 
         # --- Dynamic Universe (B3 Score scanner) ---
         self._universe_manager = None
@@ -186,12 +183,25 @@ class LiveTradingBot:
         self._broad_metadata = None
         self._dynamic_candidates = []   # Daily top-ranked dynamic tickers
         self._dynamic_scan_date = None  # Prevent re-scanning intraday
+        self._squeeze_ultra = None      # v9: initialized in _load_dynamic_universe
+        self._squeeze_ultra_enabled = False
         self._load_dynamic_universe()
+
+        # --- Conviction Scorer (graceful degradation) ---
+        self._conviction_scorer = None
+        self._scorer_logger = None
+        self._init_conviction_scorer()
 
         if self.degraded_providers:
             logger.warning(f"Operating in DEGRADED mode. Unavailable: {self.degraded_providers}")
 
+        # Install graceful shutdown handler (saves state on SIGTERM/SIGINT)
+        self.state_manager.install_shutdown_handler(
+            callback=self._emergency_shutdown
+        )
+
         logger.info("Bot initialized successfully")
+        self.state_manager.systemd_notify("READY=1")
 
     def _init_broker(self, paper: bool) -> None:
         """Initialize Alpaca broker connection."""
@@ -223,22 +233,116 @@ class LiveTradingBot:
                 logger.warning(f"Database unavailable: {e}")
         return self.db
 
-    def _load_ml_components(self) -> None:
-        """Load ML entry classifier and feature extractor (graceful degradation)."""
+    def _init_conviction_scorer(self) -> None:
+        """Initialize LLM conviction scorer (graceful degradation)."""
         try:
-            from src.ml.entry_classifier import EntryClassifier
-            from src.ml.feature_extractor import EntryFeatureExtractor
+            import yaml
+            cfg_path = os.path.join(
+                os.path.dirname(__file__), "config", "conviction_config.yaml"
+            )
+            if not os.path.exists(cfg_path):
+                logger.info("No conviction_config.yaml — scorer disabled")
+                return
 
-            clf = EntryClassifier()
-            clf.load()
-            self._entry_classifier = clf
-            self._feature_extractor = EntryFeatureExtractor()
-            logger.info("ML entry classifier loaded successfully")
+            with open(cfg_path, "r") as f:
+                cfg = yaml.safe_load(f) or {}
+            conv_cfg = cfg.get("conviction", {})
+
+            if not conv_cfg.get("enabled", False):
+                logger.info("Conviction scorer disabled in config")
+                return
+
+            from src.conviction.llm_scorer import ConvictionScorer
+            from src.conviction.scorer_logger import ScorerLogger
+
+            self._conviction_scorer = ConvictionScorer(conv_cfg)
+            log_path = conv_cfg.get("log_path", "data/conviction_log.jsonl")
+            self._scorer_logger = ScorerLogger(log_path)
+            logger.info("Conviction scorer initialized (Groq/Llama 3.3 70B)")
         except Exception as e:
-            logger.warning(f"ML entry classifier unavailable: {e}")
-            self._entry_classifier = None
-            self._feature_extractor = None
-            self.degraded_providers.append("ML_CLASSIFIER")
+            logger.warning(f"Conviction scorer unavailable: {e}")
+            self._conviction_scorer = None
+            self._scorer_logger = None
+            self.degraded_providers.append("CONVICTION_SCORER")
+
+    def _get_ticker_flow(self, ticker: str) -> dict:
+        """Fetch enhanced UW flow data for conviction scoring."""
+        if self.microstructure is None:
+            return {}
+        try:
+            return self.microstructure.flow_analyzer.get_enhanced_flow(ticker)
+        except Exception as e:
+            logger.debug(f"Flow fetch failed for {ticker}: {e}")
+            return {}
+
+    def _score_conviction(
+        self, ticker: str, strategy_name: str, strategy, sector: dict = None
+    ) -> float:
+        """
+        Score a trade candidate and return the sizing multiplier.
+
+        Returns 1.0 (neutral) if scorer is unavailable.
+        Returns 0.0 to skip the trade entirely.
+        """
+        if self._conviction_scorer is None:
+            return 1.0
+
+        flow = self._get_ticker_flow(ticker)
+        candidate = {
+            "ticker": ticker,
+            "strategy_name": strategy_name,
+            "direction": getattr(strategy, "direction", "neutral"),
+            "bucket": getattr(strategy, "bucket", "A"),
+            "squeeze_state": (sector or {}).get("squeeze_state", "unknown"),
+            "is_ideal_squeeze": (sector or {}).get("is_ideal_squeeze", False),
+            "b3_score": (sector or {}).get("b3_score"),
+            "sector": (sector or {}).get("sector", "unknown"),
+        }
+        regime_ctx = {
+            "state": self.regime or "unknown",
+            "confidence": self.regime_metadata.get("confidence", 0),
+            "vix": self.current_vix,
+            "trend": self.regime_metadata.get("trend", "unknown"),
+        }
+        portfolio_ctx = {
+            "open_count": len(list(self.position_tracker.open_positions)),
+            "heat": sum(
+                abs(p.entry_price)
+                for p in self.position_tracker.open_positions
+            ) / max(self._get_portfolio_value(), 1),
+            "drawdown": self.drawdown_monitor.current_drawdown,
+        }
+
+        result = self._conviction_scorer.score(
+            candidate, regime_ctx, portfolio_ctx, flow
+        )
+        mult = self._conviction_scorer.get_size_multiplier(result.score)
+
+        # Determine action label
+        if mult == 0.0:
+            action = "skip"
+        elif mult < 1.0:
+            action = "reduce"
+        elif mult > 1.0:
+            action = "boost"
+        else:
+            action = "pass"
+
+        if self._scorer_logger:
+            self._scorer_logger.log(candidate, result, action)
+
+        if action == "skip":
+            logger.info(
+                f"Conviction SKIP {strategy_name}/{ticker}: "
+                f"score={result.score}, {result.reason}"
+            )
+        elif action != "pass":
+            logger.info(
+                f"Conviction {action.upper()} {strategy_name}/{ticker}: "
+                f"score={result.score} → {mult:.2f}x"
+            )
+
+        return mult
 
     def _load_dynamic_universe(self) -> None:
         """Load dynamic universe scanner components (graceful degradation)."""
@@ -285,6 +389,23 @@ class LiveTradingBot:
 
             sr_cfg = b3_config.get("b3_scanner", {}).get("sector_rotation", {})
             self._sector_rotation = SectorRotationEngine({"sector_rotation": sr_cfg})
+
+            # v9: Squeeze Ultra — ideal squeeze detection
+            self._squeeze_ultra = None
+            self._squeeze_ultra_enabled = False
+            try:
+                timing_cfg_path = f"{cfg_dir}/timing_indicators_config.yaml"
+                if os.path.exists(timing_cfg_path):
+                    with open(timing_cfg_path, "r") as f:
+                        timing_cfg = yaml.safe_load(f) or {}
+                    ultra_cfg = timing_cfg.get("squeeze_ultra", {})
+                    if ultra_cfg.get("enabled", False):
+                        from src.layer1_75_timing.squeeze_ultra import SqueezeUltra
+                        self._squeeze_ultra = SqueezeUltra(ultra_cfg)
+                        self._squeeze_ultra_enabled = True
+                        logger.info("Squeeze Ultra initialized")
+            except Exception as e:
+                logger.warning(f"Squeeze Ultra unavailable: {e}")
 
             logger.info("Dynamic universe scanner initialized")
         except Exception as e:
@@ -408,6 +529,12 @@ class LiveTradingBot:
                     f"Regime: {self.regime} "
                     f"(conf={self.regime_metadata.get('confidence', 0):.2f})"
                 )
+                # Update state manager with regime
+                self.state_manager.update_regime(
+                    regime=str(self.regime),
+                    confidence=self.regime_metadata.get('confidence', 0),
+                    vix=self.current_vix,
+                )
             except Exception as e:
                 logger.error(f"Regime detection failed: {e}")
 
@@ -482,28 +609,21 @@ class LiveTradingBot:
         # 7. Circuit breaker checks
         self.circuit_breakers.check_vix_breaker(self.current_vix)
 
-        # 8. Refresh OHLCV cache for ML features (once per day)
+        # 8. Refresh OHLCV cache (used by dynamic universe, B3, Squeeze Ultra)
         self._refresh_ohlcv_cache()
 
-        # 9. Track regime history for ML features
-        if self.regime:
-            date_str = datetime.now(ET).strftime("%Y-%m-%d")
-            conf = self.regime_metadata.get("confidence", 0)
-            self._regime_history_list.append((date_str, self.regime, conf))
-            self._regime_history_list = self._regime_history_list[-60:]
-
-        # 10. Weekly ML model retrain check (Mondays)
-        self._check_ml_retrain()
-
-        # 11. Dynamic universe scan (B3 Score candidates)
+        # 9. Dynamic universe scan (B3 Score candidates)
         self._scan_dynamic_universe()
+
+        # Ping watchdog after long morning routine (OHLCV download can take 10+ min)
+        self.state_manager.systemd_notify("WATCHDOG=1")
 
         logger.info("=" * 50)
         logger.info("  MORNING ROUTINE COMPLETE")
         logger.info("=" * 50)
 
     # ═══════════════════════════════════════════════════════════
-    # ML SUPPORT
+    # OHLCV CACHE
     # ═══════════════════════════════════════════════════════════
 
     _OHLCV_TICKERS = [
@@ -524,6 +644,8 @@ class LiveTradingBot:
                 hist = t.history(period="1y")
                 if not hist.empty:
                     hist.columns = [c.lower() for c in hist.columns]
+                    if hist.index.tz is not None:
+                        hist.index = hist.index.tz_localize(None)
                     self._ohlcv_cache[ticker] = hist
             except Exception as e:
                 logger.debug(f"OHLCV cache failed for {ticker}: {e}")
@@ -541,6 +663,8 @@ class LiveTradingBot:
                     hist = t.history(period="1y")
                     if not hist.empty:
                         hist.columns = [c.lower() for c in hist.columns]
+                        if hist.index.tz is not None:
+                            hist.index = hist.index.tz_localize(None)
                         self._ohlcv_cache[ticker] = hist
                         loaded += 1
                 except Exception as e:
@@ -550,77 +674,6 @@ class LiveTradingBot:
 
         self._feature_cache_date = today
         logger.info(f"OHLCV cache refreshed: {len(self._ohlcv_cache)} tickers")
-
-    def _compute_ml_features(
-        self, strategy_name: str, ticker: str, price: float, micro: dict, sector_rank: int
-    ) -> dict:
-        """Compute ML features for a candidate entry. Returns empty dict if insufficient data."""
-        if self._feature_extractor is None:
-            return {}
-
-        ohlcv = self._ohlcv_cache.get(ticker)
-        if ohlcv is None or len(ohlcv) < 50:
-            return {}
-
-        try:
-            squeeze_signal = self.squeeze.get_signal(ohlcv)
-            adx_signal = self.adx_vol.get_signal(ohlcv)
-
-            return self._feature_extractor.compute_features(
-                strategy_name=strategy_name,
-                underlying=ticker,
-                underlying_price=price,
-                date=datetime.now(ET).strftime("%Y-%m-%d"),
-                regime=self.regime or "Sideways",
-                confidence=self.regime_metadata.get("confidence", 0),
-                squeeze_signal=squeeze_signal,
-                adx_signal=adx_signal,
-                micro_signals=micro,
-                sector_rank=sector_rank,
-                vix=self.current_vix,
-                ohlcv=ohlcv,
-                portfolio_equity=self._get_portfolio_value(),
-                open_positions=list(self.position_tracker.open_positions),
-                regime_history=self._regime_history_list,
-            )
-        except Exception as e:
-            logger.debug(f"ML feature computation failed for {strategy_name}/{ticker}: {e}")
-            return {}
-
-    def _check_ml_retrain(self) -> None:
-        """Weekly check (Mondays) if ML model needs retraining."""
-        now = datetime.now(ET)
-        if now.weekday() != 0:  # Only Mondays
-            return
-
-        model_path = "models/entry_classifier.pkl"
-        if not os.path.exists(model_path):
-            return
-
-        import subprocess
-
-        age_days = (time.time() - os.path.getmtime(model_path)) / 86400
-        if age_days < 30:
-            return
-
-        logger.info(f"ML model is {age_days:.0f} days old — triggering retrain")
-        try:
-            result = subprocess.run(
-                [sys.executable, "scripts/train_entry_classifier.py"],
-                timeout=600,
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode == 0:
-                logger.info("ML model retrained successfully — reloading")
-                self._load_ml_components()
-                self.notifications.send_alert("ML model retrained successfully", level="INFO")
-            else:
-                logger.warning(f"ML retrain failed: {result.stderr[:200]}")
-        except subprocess.TimeoutExpired:
-            logger.warning("ML retrain timed out (600s)")
-        except FileNotFoundError:
-            logger.debug("ML retrain script not found — skipping")
 
     # ═══════════════════════════════════════════════════════════
     # DYNAMIC UNIVERSE
@@ -649,6 +702,10 @@ class LiveTradingBot:
             # Precompute B3 scores from OHLCV cache
             self._universe_manager.precompute_b3(self._ohlcv_cache, self._broad_metadata)
 
+            # v9: Pre-compute Squeeze Ultra for all cached tickers
+            if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+                self._squeeze_ultra.precompute(self._ohlcv_cache)
+
             # Scan universe
             universe = self._universe_manager.scan_universe(
                 today, self._ohlcv_cache, self._broad_metadata
@@ -674,8 +731,13 @@ class LiveTradingBot:
                 if allowed_sectors:
                     candidates = [c for c in candidates if c.sector in allowed_sectors]
 
-            # Rank by B3 score (descending)
-            candidates.sort(key=lambda s: abs(s.b3_score), reverse=True)
+            # v9: Rank by ideal squeeze priority, then B3 score (descending)
+            candidates.sort(
+                key=lambda s: (
+                    not (getattr(s, "ultra_ideal_bull", False) or getattr(s, "ultra_ideal_bear", False)),
+                    -abs(s.b3_score),
+                ),
+            )
 
             # Store top 20 for intraday evaluation
             self._dynamic_candidates = candidates[:20]
@@ -687,9 +749,14 @@ class LiveTradingBot:
                 f"top {len(self._dynamic_candidates)} queued"
             )
             if self._dynamic_candidates:
-                top5 = ", ".join(
-                    f"{c.ticker}(B3={c.b3_score})" for c in self._dynamic_candidates[:5]
-                )
+                def _pick_label(c):
+                    ideal = ""
+                    if getattr(c, "ultra_ideal_bull", False):
+                        ideal = " IDEAL-BULL"
+                    elif getattr(c, "ultra_ideal_bear", False):
+                        ideal = " IDEAL-BEAR"
+                    return f"{c.ticker}(B3={c.b3_score}{ideal})"
+                top5 = ", ".join(_pick_label(c) for c in self._dynamic_candidates[:5])
                 logger.info(f"Top dynamic picks: {top5}")
 
         except Exception as e:
@@ -745,17 +812,20 @@ class LiveTradingBot:
             # Route to strategy
             from src.universe.universe_manager import SqueezeState
             iv_rank = scan.iv_rank if scan.iv_rank is not None else 50.0
-            strategy_name = self._dynamic_router.route(
+            strategy_names = self._dynamic_router.route(
                 b3_score=scan.b3_score,
                 iv_rank=iv_rank,
                 adx=scan.adx,
+                regime=self.regime or "Recovery",
                 squeeze_fired=(scan.squeeze_state in (
                     SqueezeState.FIRING_BULL, SqueezeState.FIRING_BEAR
                 )),
                 momentum=scan.momentum,
+                vix=self.current_vix,
             )
-            if strategy_name is None:
+            if not strategy_names:
                 continue
+            strategy_name = strategy_names[0]
 
             # Get the strategy object from registry
             from src.layer3_execution.strategy_selector import STRATEGY_REGISTRY
@@ -776,6 +846,19 @@ class LiveTradingBot:
             if underlying_price <= 0:
                 continue
 
+            # LLM conviction scoring (modulates position size)
+            scan_ctx = {
+                "b3_score": scan.b3_score,
+                "squeeze_state": str(scan.squeeze_state),
+                "is_ideal_squeeze": getattr(scan, "ultra_ideal_bull", False)
+                or getattr(scan, "ultra_ideal_bear", False),
+            }
+            conviction_mult = self._score_conviction(
+                ticker, strategy_name, strategy, scan_ctx
+            )
+            if conviction_mult == 0.0:
+                continue
+
             # Position sizing (75% discount for dynamic picks)
             dynamic_discount = 0.75
             stats = STRATEGY_STATS.get(
@@ -789,7 +872,7 @@ class LiveTradingBot:
                 portfolio_value=portfolio_value,
                 vix=self.current_vix,
                 bucket=strategy.bucket,
-                event_modifier=event_modifier * dd_modifier * cb_modifier * dynamic_discount,
+                event_modifier=event_modifier * dd_modifier * cb_modifier * dynamic_discount * conviction_mult,
                 current_drawdown=current_drawdown,
             )
             if sizing["position_size"] <= 0:
@@ -842,6 +925,16 @@ class LiveTradingBot:
                     pos.metadata = pos.metadata or {}
                     pos.metadata["is_dynamic"] = True
                     pos.metadata["b3_score"] = scan.b3_score
+
+                    # v9: Stamp Ultra metadata
+                    if self._squeeze_ultra_enabled and self._squeeze_ultra is not None:
+                        today_str = datetime.now(ET).strftime("%Y-%m-%d")
+                        ultra_sig = self._squeeze_ultra.get_signal(ticker, today_str)
+                        if ultra_sig:
+                            pos.metadata["ultra_ideal_bull"] = ultra_sig.get("ultra_ideal_bull", False)
+                            pos.metadata["ultra_ideal_bear"] = ultra_sig.get("ultra_ideal_bear", False)
+                            pos.metadata["ultra_squeeze_type"] = ultra_sig.get("ultra_squeeze_type", 0)
+
                     logger.info(
                         f"Dynamic entry: {strategy_name}/{ticker} "
                         f"B3={scan.b3_score} ADX={scan.adx:.0f} "
@@ -1080,23 +1173,12 @@ class LiveTradingBot:
                 if not approved:
                     continue
 
-                # 1b. ML additive gate (only blocks, never overrides rule-based)
-                if approved and self._entry_classifier is not None:
-                    ml_features = self._compute_ml_features(
-                        strategy.strategy_name, etf, underlying_price,
-                        spy_micro, sector.get("rank", 1),
-                    )
-                    if ml_features:
-                        ml_ok, ml_prob, ml_reason = self._entry_classifier.should_enter(
-                            ml_features, self.regime, self.current_vix,
-                            strategy_name=strategy.strategy_name,
-                        )
-                        if not ml_ok:
-                            logger.info(
-                                f"ML gate blocked {strategy.strategy_name}/{etf}: "
-                                f"{ml_reason} (p={ml_prob:.2f})"
-                            )
-                            continue
+                # 1b. LLM conviction scoring (modulates position size)
+                conviction_mult = self._score_conviction(
+                    etf, strategy.strategy_name, strategy, sector
+                )
+                if conviction_mult == 0.0:
+                    continue
 
                 # 2. Position sizing with real strategy stats [N-H2]
                 stats = STRATEGY_STATS.get(
@@ -1110,7 +1192,7 @@ class LiveTradingBot:
                     portfolio_value=portfolio_value,
                     vix=self.current_vix,
                     bucket=strategy.bucket,
-                    event_modifier=event_modifier * dd_modifier * cb_modifier,
+                    event_modifier=event_modifier * dd_modifier * cb_modifier * conviction_mult,
                     current_drawdown=current_drawdown,
                 )
 
@@ -1236,7 +1318,67 @@ class LiveTradingBot:
             except Exception as e:
                 logger.debug(f"DB daily performance log failed: {e}")
 
+        # Update state manager with EOD snapshot
+        self.state_manager.update_equity(portfolio_value)
+        self.state_manager.update_positions([
+            {"id": p.position_id, "ticker": p.underlying, "strategy": p.strategy_name}
+            for p in self.position_tracker.open_positions
+        ])
+        self.state_manager.save()
+
         logger.info("END OF DAY COMPLETE")
+
+    def _emergency_shutdown(self) -> None:
+        """Emergency shutdown callback — cancel orders and save state."""
+        logger.critical("Emergency shutdown: cancelling pending orders")
+        try:
+            cancelled = self.order_manager.cancel_all_pending()
+            logger.info(f"Cancelled {cancelled} pending orders")
+        except Exception as e:
+            logger.error(f"Emergency cancel failed: {e}")
+
+    def _send_status_update(self) -> None:
+        """Send 30-minute Telegram status update during market hours."""
+        now = datetime.now(ET)
+        summary = self.position_tracker.get_portfolio_summary()
+        portfolio_value = self._get_portfolio_value()
+        dd = self.drawdown_monitor.current_drawdown
+
+        # Per-position breakdown
+        pos_lines = []
+        for p in self.position_tracker.open_positions:
+            pnl = (p.current_value or 0) - p.entry_price
+            pnl_pct = pnl / abs(p.entry_price) * 100 if p.entry_price else 0
+            pos_lines.append(
+                f"  {p.strategy_name}/{p.underlying}: ${pnl:+,.0f} ({pnl_pct:+.1f}%)"
+            )
+
+        # Dynamic candidate count
+        dyn_count = len(self._dynamic_candidates)
+
+        msg = (
+            f"--- {now.strftime('%I:%M %p ET')} Status ---\n"
+            f"Regime: {self.regime or 'N/A'} | VIX: {self.current_vix:.1f}\n"
+            f"Portfolio: ${portfolio_value:,.0f} | Drawdown: {dd:.1%}\n"
+            f"Open: {summary['open_count']} positions | "
+            f"P&L: ${summary['total_open_pnl']:+,.0f}\n"
+        )
+
+        if pos_lines:
+            msg += "\nPositions:\n" + "\n".join(pos_lines[:10])
+            if len(pos_lines) > 10:
+                msg += f"\n  ... +{len(pos_lines) - 10} more"
+
+        if dyn_count:
+            msg += f"\n\nDynamic queue: {dyn_count} candidates"
+
+        if self.circuit_breakers.is_halted:
+            msg += "\n\nTRADING HALTED (circuit breaker)"
+
+        self.notifications.send_alert(
+            msg, level="INFO",
+            via_sms=False, via_sns=False, via_slack=False, via_telegram=True,
+        )
 
     # ═══════════════════════════════════════════════════════════
     # MAIN LOOP
@@ -1246,13 +1388,20 @@ class LiveTradingBot:
         """Main trading loop — runs continuously during market hours [N-H3, N-M1, N-M3]."""
         logger.info("Starting main trading loop...")
 
-        # Initial morning routine
+        # Initial morning routine (mark today so scheduled 8:45 check doesn't re-run)
         self.morning_routine()
+        self._last_morning = datetime.now(ET).strftime("%Y-%m-%d")
 
         while True:
             try:
                 now = datetime.now(ET)  # [N-H3] Eastern timezone
                 today_str = now.strftime("%Y-%m-%d")
+
+                # Heartbeat + watchdog ping (always, even on non-trading days)
+                heartbeat_key = f"{today_str}-{now.hour:02d}:{(now.minute // 5) * 5:02d}"
+                if self._last_heartbeat != heartbeat_key:
+                    self._last_heartbeat = heartbeat_key
+                    self.state_manager.heartbeat()
 
                 # Skip weekends and holidays [N-M1]
                 if not self._is_trading_day(now):
@@ -1265,7 +1414,8 @@ class LiveTradingBot:
                     self.morning_routine()
 
                 # Intraday every 15 minutes (9:30 AM - 4:00 PM ET)
-                if 9 <= now.hour < 16 and now.minute % 15 == 0:
+                mkt_open = (now.hour == 9 and now.minute >= 30) or (10 <= now.hour < 16)
+                if mkt_open and now.minute % 15 == 0:
                     intraday_key = f"{today_str}-{now.hour:02d}:{now.minute:02d}"
                     if self._last_intraday != intraday_key:
                         self._last_intraday = intraday_key
@@ -1275,6 +1425,13 @@ class LiveTradingBot:
                 if now.hour == 16 and now.minute >= 30 and self._last_eod != today_str:
                     self._last_eod = today_str
                     self.end_of_day_routine()
+
+                # Telegram status update every 30 minutes during market hours
+                if mkt_open and now.minute % 30 == 0:
+                    status_key = f"{today_str}-{now.hour:02d}:{now.minute:02d}"
+                    if self._last_status_update != status_key:
+                        self._last_status_update = status_key
+                        self._send_status_update()
 
                 time.sleep(30)  # Check every 30 seconds to avoid missing triggers
 

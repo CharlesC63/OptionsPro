@@ -71,6 +71,7 @@ class DynamicStrategyRouter:
         squeeze_fired: bool = False,
         momentum: float = 0.0,
         vix: float = None,
+        regime_days: int = 1,
     ) -> List[str]:
         """
         Route a dynamic ticker to one or more regime-appropriate strategies.
@@ -85,7 +86,7 @@ class DynamicStrategyRouter:
             )
         elif regime in _BEAR_REGIMES:
             strategies = self._route_bear(
-                b3_score, iv_rank, adx, regime, momentum, vix
+                b3_score, iv_rank, adx, regime, momentum, vix, regime_days
             )
         elif regime in _SIDEWAYS_REGIMES:
             strategies = self._route_sideways(
@@ -142,14 +143,21 @@ class DynamicStrategyRouter:
         return strategies
 
     def _route_bear(
-        self, b3_score, iv_rank, adx, regime, momentum, vix
+        self, b3_score, iv_rank, adx, regime, momentum, vix, regime_days=1
     ) -> List[str]:
         """Bear/Bear_Mild routing."""
         strategies = []
         is_bear = b3_score <= self.bear_b3_max
 
-        # Bear Put Spreads: very strong bear + confirmed Bear regime only
-        if is_bear and adx >= self.bear_min_adx and iv_rank < self.debit_iv_max and regime == "Bear":
+        # Bear Put Spreads: very strong bear + confirmed Bear regime >=2 days
+        # 2-day confirmation reduces false bear entries (WR 34.4% → targeting 40%+)
+        if (
+            is_bear
+            and adx >= self.bear_min_adx
+            and iv_rank < self.debit_iv_max
+            and regime == "Bear"
+            and regime_days >= 2
+        ):
             strategies.append("bear_put_spreads")
 
         # Long Puts: very high conviction bearish
@@ -183,7 +191,8 @@ class DynamicStrategyRouter:
         strategies = []
 
         # Iron Condors: range-bound + elevated IV + NEUTRAL B3 (no trending tickers)
-        if adx < self.sideways_max_adx and iv_rank >= self.credit_iv_min and abs(b3_score) <= 4:
+        # Widened from <=4 to <=6 to allow more IC trades (only 2 trades in v8 was over-filtered)
+        if adx < self.sideways_max_adx and iv_rank >= self.credit_iv_min and abs(b3_score) <= 6:
             strategies.append("iron_condors")
 
         # Short Premium: SKIPPED — naked short strangle (undefined risk)

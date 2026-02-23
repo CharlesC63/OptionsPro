@@ -116,6 +116,10 @@ class B3ScoreCalculator:
             return None
 
         dt = pd.Timestamp(date)
+        # Defensive: strip tz if present (should already be tz-naive from cache)
+        if df.index.tz is not None:
+            df.index = df.index.tz_localize(None)
+            self._cache[ticker] = df  # Update cache so this only happens once
         # Find the row for this date (or the most recent before it)
         mask = df.index <= dt
         if not mask.any():

@@ -1,0 +1,23 @@
+conviction:
+  # Master toggle — set false to disable without code changes
+  enabled: true
+
+  # Groq API (Llama 3.3 70B via Groq for sub-300ms inference)
+  model: "llama-3.3-70b-versatile"
+
+  # Performance
+  timeout_ms: 2000       # hard cutoff — use default score if exceeded
+  default_score: 65      # applied on timeout/error (passes, normal size)
+
+  # Conviction thresholds → position size multipliers
+  boost_threshold: 80    # score >= 80 → boost_multiplier
+  pass_threshold: 50     # score >= 50 → 1.0x (normal)
+  reduce_threshold: 30   # score >= 30 → reduce_multiplier
+  # score < 30 → skip trade entirely
+
+  boost_multiplier: 1.25
+  reduce_multiplier: 0.5
+
+  # Logging
+  log_every_score: true
+  log_path: "data/conviction_log.jsonl"

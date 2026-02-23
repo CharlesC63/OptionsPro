@@ -9,7 +9,8 @@ import requests
 import pandas as pd
 import os
 import logging
-from typing import Optional
+import time
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,69 @@ class UnusualWhalesFlow:
         except Exception as e:
             logger.error(f"UW sector flow fetch failed: {e}")
             return {}
+
+    def get_flow_alerts(self, ticker: str, minutes_back: int = 60) -> List[dict]:
+        """
+        Get real-time unusual options activity alerts for a ticker.
+
+        Uses the flow-alerts endpoint which returns sweep orders, block trades,
+        and other unusual activity — much more actionable than contract aggregation.
+
+        Args:
+            ticker: Symbol to check
+            minutes_back: Look-back window in minutes (default 60)
+
+        Returns:
+            List of alert dicts with total_premium, type, has_sweep, strike, expiry
+        """
+        try:
+            newer_than = int(time.time()) - (minutes_back * 60)
+            data = self._get(
+                "/api/option-trades/flow-alerts",
+                params={"newer_than": newer_than, "limit": 200},
+            )
+        except Exception as e:
+            logger.error(f"UW flow alerts fetch failed: {e}")
+            return []
+
+        alerts = data.get("data", [])
+        # Filter to the requested ticker
+        return [
+            a for a in alerts
+            if a.get("ticker", "").upper() == ticker.upper()
+        ]
+
+    def get_flow_alerts_batch(
+        self, tickers: List[str], minutes_back: int = 60
+    ) -> Dict[str, List[dict]]:
+        """
+        Fetch flow alerts and partition by ticker.
+
+        Makes a single API call and filters results per ticker,
+        avoiding per-ticker rate limit consumption.
+        """
+        try:
+            newer_than = int(time.time()) - (minutes_back * 60)
+            data = self._get(
+                "/api/option-trades/flow-alerts",
+                params={"newer_than": newer_than, "limit": 200},
+            )
+        except Exception as e:
+            logger.error(f"UW batch flow alerts fetch failed: {e}")
+            return {t: [] for t in tickers}
+
+        alerts = data.get("data", [])
+        ticker_set = {t.upper() for t in tickers}
+        result = {t: [] for t in tickers}
+        for a in alerts:
+            sym = a.get("ticker", "").upper()
+            if sym in ticker_set:
+                # Map back to original casing
+                for t in tickers:
+                    if t.upper() == sym:
+                        result[t].append(a)
+                        break
+        return result
 
     @staticmethod
     def _empty_flow(ticker: str) -> dict:

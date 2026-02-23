@@ -68,6 +68,7 @@ class BaseStrategy(ABC):
         near_earnings: bool = False,
         skip_regime_gate: bool = False,
         skip_timing_gate: bool = False,
+        skip_micro_gate: bool = False,
     ) -> Tuple[bool, str]:
         """
         Unified gating pipeline — checks ALL layers before entry.
@@ -79,6 +80,8 @@ class BaseStrategy(ABC):
             skip_timing_gate: If True, bypass the timing check. Used for
                 ML-routed entries where the ML ranker's 68 features already
                 encode timing signals (squeeze, MACD, ATR, momentum).
+            skip_micro_gate: If True, bypass the microstructure check. Used
+                for ablation studies to measure microstructure gate contribution.
 
         Returns:
             (approved: bool, reason: str)
@@ -91,9 +94,10 @@ class BaseStrategy(ABC):
             return False, f"Regime confidence {regime_confidence:.2f} too low"
 
         # Layer 1.5: Microstructure check
-        micro_ok, micro_reason = self._check_microstructure(microstructure)
-        if not micro_ok:
-            return False, f"Microstructure rejected: {micro_reason}"
+        if not skip_micro_gate:
+            micro_ok, micro_reason = self._check_microstructure(microstructure)
+            if not micro_ok:
+                return False, f"Microstructure rejected: {micro_reason}"
 
         # Layer 1.75: Timing check
         if not skip_timing_gate and not timing.get("entry_approved", False):
